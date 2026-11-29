@@ -158,6 +158,10 @@ async def auth(request: Request, call_next):
         db.ACTOR.set(user["username"])  # nhật ký đổi trạng thái đơn ghi tài khoản web đã đổi
     resp = await call_next(request)
     resp.headers["X-App-Version"] = APP_VERSION
+    # không cho trang khác nhúng web vào iframe (clickjacking), trình duyệt không tự đoán kiểu file
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     # Vercel: bỏ thư mục ảnh QR theo tên (đĩa tạm, không ai xem) cho đỡ 1 lần đọc database mỗi lệnh ghi
     if request.method != "GET" and resp.status_code < 400 and path.startswith("/api/") and not os.getenv("VERCEL"):
         try:  # đổi QR / tên / gộp / xóa người đặt → cập nhật thư mục ảnh QR theo tên
@@ -289,9 +293,12 @@ def health(bot: int = 1):
     return JSONResponse(out, status_code=200 if out["ok"] else 503)
 
 
-# chống dò mật khẩu: đếm lần sai trong LOGIN_WINDOW giây theo tên đăng nhập và theo IP (bộ nhớ, 1 tiến trình uvicorn).
-# Qua Docker mọi máy thường hiện cùng 1 IP (cổng bridge) nên giới hạn IP để cao hơn, tránh 1 người khóa cả nhà.
-LOGIN_WINDOW, LOGIN_MAX_PER_USER, LOGIN_MAX_PER_IP = 15 * 60, 5, 20
+# chống dò mật khẩu: đếm lần sai trong LOGIN_WINDOW giây (bộ nhớ, 1 tiến trình uvicorn) theo
+#  - tên + IP (chặt): 1 máy dò 1 tài khoản bị chặn sớm, nhưng KHÔNG khóa người dùng thật ở máy khác
+#    (trước đây đếm theo tên → ai cũng gõ sai 5 lần là khóa được admin 15 phút)
+#  - IP: 1 máy dò nhiều tên. Qua Docker mọi máy thường hiện cùng 1 IP (cổng bridge) nên để cao hơn
+#  - tên (rất lỏng): chặn dò 1 tài khoản từ rất nhiều IP
+LOGIN_WINDOW, LOGIN_MAX_PER_USER_IP, LOGIN_MAX_PER_IP, LOGIN_MAX_PER_USER = 15 * 60, 5, 20, 50
 _login_fails: dict[str, list[float]] = {}
 
 
@@ -319,10 +326,10 @@ def _login_blocked(keys: list[tuple[str, int]]) -> int:
 async def login(request: Request):
     body = await request.json()
     username = str(body.get("username", ""))
-    keys = [("u:" + username.strip().lower(), LOGIN_MAX_PER_USER),
-            ("ip:" + (request.client.host if request.client else "?"), LOGIN_MAX_PER_IP)]
+    ip, name = (request.client.host if request.client else "?"), username.strip().lower()
+    keys = [(f"ui:{name}\n{ip}", LOGIN_MAX_PER_USER_IP), ("ip:" + ip, LOGIN_MAX_PER_IP), ("u:" + name, LOGIN_MAX_PER_USER)]
     if wait := _login_blocked(keys):
-        log.warning("Chặn đăng nhập %r từ %s: sai quá nhiều lần", username, keys[1][0][3:])
+        log.warning("Chặn đăng nhập %r từ %s: sai quá nhiều lần", username, ip)
         raise HTTPException(429, f"Đăng nhập sai quá nhiều lần, thử lại sau {(wait + 59) // 60} phút")
     u = db.find_web_user(username)
     # luôn băm mật khẩu kể cả khi sai tên để không đoán được tên nào tồn tại qua thời gian trả lời
@@ -331,7 +338,7 @@ async def login(request: Request):
         for key, _ in keys:
             _login_fails.setdefault(key, []).append(time.monotonic())
         raise HTTPException(401, "Sai tên đăng nhập hoặc mật khẩu")
-    _login_fails.pop(keys[0][0], None)  # đúng mật khẩu → xóa đếm của tên này
+    _login_fails.pop(keys[0][0], None)  # đúng mật khẩu → xóa đếm của tên này ở máy này
     if not u["active"]:
         raise HTTPException(403, "Tài khoản đã bị khóa")
     resp = JSONResponse(me_out(u))
@@ -749,6 +756,20 @@ def parse_day_text(text: str) -> str:
         raise ValueError(f"Ngày không có thật: {text}") from None
 
 
+def sale_links(raw) -> str | None:
+    """Ô Link của món sale (mỗi dòng / khoảng trắng 1 link) → chỉ nhận http / https (chặn javascript:, data:… vì
+    link được dùng làm href trên web). Thiếu http(s):// thì tự thêm https://. Trống → None."""
+    out = []
+    for u in str(raw or "").split():
+        try:
+            if re.match(r"[a-z][a-z0-9+.-]*:(?!\d)", u, re.I) and not re.match(r"https?://", u, re.I):
+                raise ValueError  # javascript:… / data:… (shopee.vn:443/… là cổng, vẫn nhận)
+            out.append(db.short_link_url(u))
+        except ValueError:
+            raise ValueError(f"Link không hợp lệ: {u} (cần http:// hoặc https://)") from None
+    return "\n".join(out) or None
+
+
 def convert(table: str, field: str, raw):
     """Giá trị gõ trên web → giá trị lưu DB (tiền đọc như bot: 4tr3, 150k, 150-200k). Khoảng giá → (thấp, cao)."""
     raw = clean(raw)
@@ -796,6 +817,8 @@ def convert(table: str, field: str, raw):
         return int(raw)
     if field in ("zalo", "facebook"):
         return social_link(field, raw)
+    if field == "link":
+        return sale_links(raw)
     if field == "giam_pt":
         if raw is None:
             return None
@@ -1554,7 +1577,7 @@ async def create_sale(request: Request):
         ids = db.insert_many("sales", items, WEB_USER_ID)
         return {"ids": ids, "errors": errors}
     data = {"ten_sp": convert("sales", "ten", body.get("ten_sp")), "shop": clean(body.get("shop")),
-            "so_luong": convert("sales", "so_luong", body.get("so_luong")), "link": clean(body.get("link")),
+            "so_luong": convert("sales", "so_luong", body.get("so_luong")), "link": sale_links(body.get("link")),
             "muc_gia": convert("sales", "muc_gia", body.get("muc_gia")),
             "uu_tien": convert("sales", "uu_tien", body.get("uu_tien")),
             "nhom": convert("sales", "nhom", body.get("nhom")),

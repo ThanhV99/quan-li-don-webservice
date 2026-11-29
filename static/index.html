@@ -570,6 +570,8 @@ body:has(#pickbar:not(:empty)) #toasts { bottom: 200px; }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const jsq = s => esc(JSON.stringify(String(s ?? "")));  // chuỗi an toàn trong onclick="…"
+// link do người dùng nhập → href: chỉ http(s), còn lại (javascript:, data:…) thành "#" (đã escape sẵn)
+const safeHref = u => /^https?:\/\//i.test(String(u ?? "").trim()) ? esc(u) : "#";
 const money = n => (Math.round(n || 0)).toLocaleString("vi-VN");  // không ghi đơn vị (đ, k): 4.300.000
 function short(n) {  // giống utils.money_short: 4300000 → 4tr3, 200000 → 200
   n = Math.round(n || 0);
@@ -1913,7 +1915,7 @@ function saleShopRow(s, price) {
           const l = laiOf(t);
           return `<div class="meta"><span>💰 hoặc ${esc(t.gia_label)}${t.pct ? ` <b class="pos">−${t.pct}%</b>${t.cap_label ? ` tối đa ${esc(t.cap_label)}` : ""}` : ""}</span>${t.cong_label ? `<span>🛠 công ${esc(t.cong_label)}</span>` : ""}${l !== null ? `<span class="${l >= 0 ? "pos" : "neg"}">📈 lãi ~${short(l)}${per}</span>` : ""}</div>`;
         }).join("")}
-        <div class="links">${s.links.map((u, i) => `<div class="lk"><a href="${esc(u)}" target="_blank" rel="noopener">🔗 ${esc(u.replace(/^https?:\/\//, ""))}</a>${stockChip(s, i)}<button class="lk-del" title="Xóa link này" onclick="removeLink(${s.id},${i})">🗑</button></div>`).join("")}</div>
+        <div class="links">${s.links.map((u, i) => `<div class="lk"><a href="${safeHref(u)}" target="_blank" rel="noopener">🔗 ${esc(u.replace(/^https?:\/\//, ""))}</a>${stockChip(s, i)}<button class="lk-del" title="Xóa link này" onclick="removeLink(${s.id},${i})">🗑</button></div>`).join("")}</div>
         <div class="actions">
           <button class="btn sm" onclick="addLinkForm(${s.id})">➕ Thêm link</button>
           <button class="btn sm" onclick="saleForm(${s.id})">✏️ Sửa</button>
@@ -1964,7 +1966,7 @@ function stockDetail(id, i) {
   const s = state.sales[id], u = s.links[i], r = s.stock[u];
   openModal(`${modalHead(`📦 ${esc(r.title || s.ten_sp)}`)}
     <div class="meta"><span>🏪 ${esc(s.shop || "chưa ghi shop")}</span><span>🕒 ${esc(dtFull(r.at))}</span>${r.sold != null ? `<span>đã bán ${r.sold}</span>` : ""}</div>
-    <div class="links" style="margin:8px 0"><a href="${esc(u)}" target="_blank" rel="noopener">🔗 ${esc(u.replace(/^https?:\/\//, ""))}</a></div>
+    <div class="links" style="margin:8px 0"><a href="${safeHref(u)}" target="_blank" rel="noopener">🔗 ${esc(u.replace(/^https?:\/\//, ""))}</a></div>
     ${r.ok ? (() => {
       const v = (s.stock_view || {})[u] || {mode: "total", names: [], total: r.total, in_stock: r.in_stock, missing: []};
       const on = new Set(v.names);
@@ -2056,7 +2058,7 @@ function stockBody() {
   return `${head}
     <div class="check-list">${rows.map(x => `<div class="res-row">
         <div class="res-main"><b>#${x.s.id} ${esc(x.s.ten_sp)}${x.s.shop ? ` <span class="muted">· ${esc(x.s.shop)}</span>` : ""}</b>
-          <a href="${esc(x.u)}" target="_blank" rel="noopener" title="${esc(x.u)}">🔗 ${esc(x.u.replace(/^https?:\/\//, ""))}</a></div>
+          <a href="${safeHref(x.u)}" target="_blank" rel="noopener" title="${esc(x.u)}">🔗 ${esc(x.u.replace(/^https?:\/\//, ""))}</a></div>
         ${status(x)}
         <button class="btn sm" title="Kiểm tra lại link này" onclick="recheckLink(${x.s.id},${x.i})">🔁</button>
         <button class="btn sm bad" title="Xóa link khỏi sale" onclick="removeLink(${x.s.id},${x.i})">🗑</button>
