@@ -774,9 +774,9 @@ async function changeMyPassword() {
 const TABS = [["home", "🏠 Tổng quan"], ["orders", "🧾 Đơn hàng"], ["sales", "🔥 Săn sale"],
               ["products", "🏷 Sản phẩm"], ["people", "👤 Người đặt"], ["phones", "📞 SĐT"], ["addresses", "📍 Địa chỉ"], ["refund", "💸 Hoàn tiền"], ["lastmile", "🏍 Giao hàng"], ["users", "🔐 Tài khoản"], ["alertbot", "🤖 Bot alert"]];
 const ADMIN_TABS = ["users", "alertbot"];  // chỉ tài khoản admin thấy / vào được (server cũng chặn API)
-const state = {picked: new Map(), tab: "home", status: "Đã đặt", q: "", tu: "", den: "", month: null, saleAll: false, saleQ: "", saleGroup: "", meta: null, byPerson: false, byProduct: false, byBonus: false, byAddr: false, groupAddr: false};
-try { const {status, saleAll, saleGroup, byPerson, byProduct, byBonus, byAddr, groupAddr} = JSON.parse(localStorage.getItem("qld") || "{}"); Object.assign(state, {status: status || state.status, saleAll: !!saleAll, saleGroup: saleGroup || "", byPerson: !!byPerson, byProduct: !!byProduct, byBonus: !!byBonus, byAddr: !!byAddr, groupAddr: !!groupAddr}); } catch {}
-const save = () => { try { localStorage.setItem("qld", JSON.stringify({status: state.status, saleAll: state.saleAll, saleGroup: state.saleGroup, byPerson: state.byPerson, byProduct: state.byProduct, byBonus: state.byBonus, byAddr: state.byAddr, groupAddr: state.groupAddr})); } catch {} };
+const state = {picked: new Map(), tab: "home", status: "Đã đặt", q: "", tu: "", den: "", month: null, saleAll: false, saleQ: "", saleGroup: "", meta: null, byPerson: false, byProduct: false, byBonus: false, byAddr: false, groupAddr: false, prodOverview: true};
+try { const {status, saleAll, saleGroup, byPerson, byProduct, byBonus, byAddr, groupAddr, prodOverview} = JSON.parse(localStorage.getItem("qld") || "{}"); Object.assign(state, {prodOverview: prodOverview ?? true, status: status || state.status, saleAll: !!saleAll, saleGroup: saleGroup || "", byPerson: !!byPerson, byProduct: !!byProduct, byBonus: !!byBonus, byAddr: !!byAddr, groupAddr: !!groupAddr}); } catch {}
+const save = () => { try { localStorage.setItem("qld", JSON.stringify({status: state.status, saleAll: state.saleAll, saleGroup: state.saleGroup, byPerson: state.byPerson, byProduct: state.byProduct, byBonus: state.byBonus, byAddr: state.byAddr, groupAddr: state.groupAddr, prodOverview: state.prodOverview})); } catch {} };
 
 // mỗi tab 1 đường dẫn (web.py trả index.html cho các path này); bộ lọc nằm trong query: /don-hang?status=…&q=…, /?month=…
 const ROUTES = {home: "/", orders: "/don-hang", sales: "/san-sale", products: "/san-pham", people: "/nguoi-dat",
@@ -2255,7 +2255,7 @@ function renderProducts() {
   const words = foldText(state.productQ || "").split(/\s+/).filter(Boolean);
   const hit = name => words.every(w => foldText(name).includes(w));
   const list = all.filter(p => hit(p.ten)), orphans = allOrphans.filter(o => hit(o.ten_sp));
-  const card = p => `<div class="card product">
+  const card = p => `<div class="card product"${p.id ? ` id="prod-${p.id}"` : ""}>
       <div class="head" style="flex-wrap:wrap;gap:6px">
         <b>${esc(p.ten)}</b>
         <span class="meta">${p.id ? `<span>💵 thu ${p.gia_label ? esc(p.gia_label) : "–"}</span><span>🧾 ${p.so_don} đơn</span>` : ""}
@@ -2278,12 +2278,28 @@ function renderProducts() {
     .map(([title, r]) => [title, sorted.filter(p => rank(p) === r)]).filter(([, ps]) => ps.length);
   orphans.sort((a, b) => prio(a) - prio(b) || nActive(b) - nActive(a));
   $("#productCount").textContent = words.length ? `${list.length + orphans.length}/${all.length + allOrphans.length} sản phẩm` : "";
-  $("#productList").innerHTML = `
+  $("#productList").innerHTML = `${productOverview(list)}
     ${groups.map(([title, ps]) => `<div class="section-title">${title} · ${ps.length}</div>
       <div class="grid cards">${ps.map(card).join("")}</div>`).join("")
       || (orphans.length ? "" : `<div class="empty">${words.length ? `Không có sản phẩm nào tên khớp “${esc(state.productQ.trim())}”` : "Chưa có sản phẩm"}</div>`)}
     ${orphans.length ? `<div class="section-title">Món sale chưa có trong danh mục sản phẩm</div>
       <div class="grid cards">${orphans.map(o => card({ten: o.ten_sp, sales: o.sales, images: o.images})).join("")}</div>` : ""}`;
+}
+// bảng tổng quan danh mục: tên · giá thu · số đơn · shop đang sale; bấm 1 dòng → cuộn tới thẻ sản phẩm
+function productOverview(ps) {
+  if (!ps.length) return "";
+  ps = [...ps].sort((a, b) => a.ten.localeCompare(b.ten, "vi"));
+  const noPrice = ps.filter(p => !p.gia_label).length;
+  return `<details class="card by-person" ${state.prodOverview ? "open" : ""} ontoggle="state.prodOverview=this.open;save()">
+    <summary><b>📋 Tổng quan</b><span class="muted">${ps.length} sản phẩm${noPrice ? ` · ${noPrice} chưa có giá thu` : ""}</span></summary>
+    <div class="scroll"><table><tr><th>Sản phẩm</th><th class="r">Giá thu</th><th class="r">Đơn</th><th class="r">Shop sale</th></tr>
+      ${ps.map(p => {
+        const on = p.sales.filter(s => s.active).length;
+        return `<tr class="click" onclick="document.getElementById('prod-${p.id}')?.scrollIntoView({behavior:'smooth',block:'start'})" title="Tới ${esc(p.ten)}">
+          <td>${esc(p.ten)}</td><td class="r">${p.gia_label ? `<b>${esc(p.gia_label)}</b>` : '<span class="muted">–</span>'}</td>
+          <td class="r">${p.so_don}</td><td class="r">${p.sales.length ? `${on ? `🔥 ${on}` : "⛔ 0"}/${p.sales.length}` : '<span class="muted">–</span>'}</td></tr>`;
+      }).join("")}</table></div>
+  </details>`;
 }
 // ảnh sản phẩm: lưu theo tên (dùng chung cho món sale cùng tên), bot /sale gửi kèm thành album (tối đa 10 ảnh)
 const MAX_PRODUCT_IMAGES = 10;
