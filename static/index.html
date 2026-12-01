@@ -976,6 +976,8 @@ async function viewHome() {
         <div class="formula"><b>Chi</b> = giá đặt + công + 🎁 thưởng chiến dịch (tính vào đơn mốc) · <b>Thu</b> = tổng giá shop thu đã nhập (chưa nhập = 0) ·
           <b>Lãi</b> = thu − (giá đặt + công) của đơn đã có giá shop thu − thưởng</div></div>
 
+    ${monthsSummary(s.by_month, s.month)}
+
     <div class="section-title">Trạng thái đơn<small>mọi tháng</small></div>
     <div class="status-pills">
       ${Object.entries(s.status_counts).map(([st, n]) => `
@@ -1016,6 +1018,50 @@ async function viewHome() {
 }
 
 // các phần của 1 tổng: [nhãn, số tiền, màu, onclick?] → dòng nhãn · tiền · % kèm thanh tỉ lệ
+// tổng mọi tháng + bảng từng tháng (chi · thu · lãi thực tế · lãi dự kiến); bấm 1 dòng → xem tháng đó
+function monthsSummary(ms, cur) {
+  if (!ms || !ms.length) return "";
+  const sum = ms.reduce((a, r) => { for (const k in r) if (k !== "thang") a[k] = (a[k] || 0) + r[k]; return a; }, {});
+  const cls = n => n >= 0 ? "pos" : "neg";
+  const maxChi = Math.max(1, ...ms.map(r => r.chi));
+  return `
+    <div class="section-title">Tổng các tháng<small>${ms.length} tháng · không tính đơn hủy</small></div>
+    <div class="grid kpis">
+      <div class="card kpi"><div class="label">💸 Tổng đã chi</div><div class="value">${short(sum.chi)}</div>
+        ${splitRows([["🛒 Tiền hàng", sum.gia_dat, "accent"], ["🛠 Tiền công", sum.cong, "warn"],
+          ...(sum.thuong ? [["🎁 Thưởng chiến dịch", sum.thuong, "teal"]] : [])], sum.chi)}
+        <div class="sub">${sum.so_don} đơn</div></div>
+      <div class="card kpi"><div class="label">💰 Tổng thu thực tế</div><div class="value">${short(sum.thu_xong)}</div>
+        <div class="formula">= giá shop thu của <b>${sum.so_xong}</b> đơn Hoàn thành</div></div>
+      <div class="card kpi"><div class="label">📈 Tổng lãi thực tế</div>
+        <div class="value ${cls(sum.lai)}">${short(sum.lai)}</div>
+        <div class="formula">= thu − (giá đặt + công) − thưởng của đơn Hoàn thành</div></div>
+      <div class="card kpi"><div class="label">🎯 Lãi dự kiến còn lại</div>
+        <div class="value ${cls(sum.lai_du_kien)}">${short(sum.lai_du_kien)}</div>
+        <div class="formula">đơn chưa bán · thu đã nhập <b>${short(sum.thu_cho)}</b>
+          ${sum.thieu_gia ? `<br><span class="neg">${sum.thieu_gia} đơn chưa có giá shop thu → không tính</span>` : ""}</div></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <table style="min-width:520px"><tr><th>Tháng</th><th class="r">Đơn</th><th class="r">Đã chi</th><th></th>
+        <th class="r">Thu thực tế</th><th class="r">Lãi thực tế</th><th class="r">Lãi dự kiến</th><th class="r">Tổng lãi</th></tr>
+      ${ms.map(r => `<tr class="click" onclick="go('home',{month:'${r.thang}'})"${r.thang === cur ? ' style="font-weight:600"' : ""}>
+        <td>Tháng ${+r.thang.slice(5)}/${r.thang.slice(0, 4)}</td>
+        <td class="r">${r.so_don}<span class="muted"> · ${r.so_xong} xong</span></td>
+        <td class="r">${short(r.chi)}</td>
+        <td style="width:20%"><div style="height:6px;border-radius:3px;background:var(--accent);opacity:.6;width:${r.chi / maxChi * 100}%"></div></td>
+        <td class="r">${r.thu_xong ? short(r.thu_xong) : "–"}</td>
+        <td class="r ${cls(r.lai)}">${r.so_xong ? short(r.lai) : "–"}</td>
+        <td class="r ${cls(r.lai_du_kien)}">${r.so_don > r.so_xong ? short(r.lai_du_kien) : "–"}</td>
+        <td class="r ${cls(r.lai + r.lai_du_kien)}"><b>${short(r.lai + r.lai_du_kien)}</b></td></tr>`).join("")}
+      <tr><td><b>Tổng</b></td><td class="r"><b>${sum.so_don}</b></td><td class="r"><b>${short(sum.chi)}</b></td><td></td>
+        <td class="r"><b>${short(sum.thu_xong)}</b></td><td class="r ${cls(sum.lai)}"><b>${short(sum.lai)}</b></td>
+        <td class="r ${cls(sum.lai_du_kien)}"><b>${short(sum.lai_du_kien)}</b></td>
+        <td class="r ${cls(sum.lai + sum.lai_du_kien)}"><b>${short(sum.lai + sum.lai_du_kien)}</b></td></tr>
+      </table>
+      <div class="formula"><b>Đã chi</b> = giá đặt + công + 🎁 thưởng · <b>Lãi thực tế</b> = đơn Hoàn thành ·
+        <b>Lãi dự kiến</b> = đơn chưa bán đã có giá shop thu · <b>Tổng lãi</b> = thực tế + dự kiến · bấm 1 tháng để xem chi tiết</div></div>`;
+}
+
 function splitRows(parts, total) {
   return `<div class="split">${parts.map(([label, v, color, click]) => `
     <div class="split-row${click ? " click" : ""}" ${click ? `onclick="${click}"` : ""}>

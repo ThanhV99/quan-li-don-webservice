@@ -1273,6 +1273,44 @@ def month_forecast(month: str = "") -> dict:
     return out
 
 
+def months_summary() -> list[dict]:
+    """Tổng từng tháng (mọi tháng, không tính đơn hủy), mới nhất trước — bảng "Các tháng" ở Tổng quan.
+
+    Cùng cách tính với month_forecast (thưởng chiến dịch tính vào đơn mốc, đơn chưa có giá shop thu không vào lãi).
+    Mỗi tháng: thang, so_don, so_xong (Hoàn thành), gia_dat, cong, thuong, chi (giá đặt + công + thưởng),
+    thu_xong / lai (thực tế, đơn Hoàn thành), thu_cho / lai_du_kien (đơn chưa bán), thieu_gia.
+    """
+    with connect() as conn:
+        orders = conn.execute(
+            """SELECT id, substr(created_at, 1, 7) AS thang, trang_thai, gia_dat, cong_dat, gia_thu, bonus_thu
+               FROM orders WHERE trang_thai != ?""", (STATUS_CANCELED,)).fetchall()
+    seq = campaign_order_seq()
+    keys = ("so_don", "so_xong", "gia_dat", "cong", "thuong", "chi", "thu_xong", "lai", "thu_cho", "lai_du_kien",
+            "thieu_gia")
+    out: dict[str, dict] = {}
+    for o in orders:
+        r = out.setdefault(o["thang"], {"thang": o["thang"], **dict.fromkeys(keys, 0)})
+        done = o["trang_thai"] == STATUS_DONE
+        gia, cong = o["gia_dat"] or 0, o["cong_dat"] or 0
+        s = seq.get(o["id"])
+        thuong = (s["thuong"] or 0) if s and s["moc_dat"] else 0
+        lai_key = "lai" if done else "lai_du_kien"
+        r["so_don"] += 1
+        r["so_xong"] += done
+        r["gia_dat"] += gia
+        r["cong"] += cong
+        r["thuong"] += thuong
+        r["chi"] += gia + cong + thuong
+        r[lai_key] -= thuong
+        thu = order_thu(o)
+        if thu:
+            r["thu_xong" if done else "thu_cho"] += thu
+            r[lai_key] += thu - gia - cong
+        else:
+            r["thieu_gia"] += 1
+    return sorted(out.values(), key=lambda r: r["thang"], reverse=True)
+
+
 # ---------- người nhận bot alert ----------
 
 ALERT_PENDING, ALERT_APPROVED, ALERT_REJECTED = "cho_duyet", "da_duyet", "tu_choi"

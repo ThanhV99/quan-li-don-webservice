@@ -930,6 +930,7 @@ def stats(month: str | None = None):
         # vốn đã bỏ ra chưa thu về: mọi tháng, đơn chưa bán
         "outstanding": {st: everything[st] for st in db.UNSOLD_STATUSES},
         "top_cong": top_cong,
+        "by_month": db.months_summary(),  # tổng từng tháng (mọi tháng)
     }
 
 
