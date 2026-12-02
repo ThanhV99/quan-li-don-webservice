@@ -234,6 +234,25 @@ tr.sku-on td { background: var(--ok-soft); font-weight: 600; }
   70%, 100% { box-shadow: inset 8px 0 0 var(--teal), 0 0 0 12px color-mix(in srgb, var(--teal) 0%, transparent); }
 }
 .order .arrived-note { font-size: 13px; font-weight: 700; color: var(--teal); }
+/* thanh 5 bước giao hàng (tracking.ship_steps): vòng tròn + đường nối, bước đã qua màu xanh, bước hiện tại nổi bật */
+.steps { --c: var(--ok); --c-soft: var(--ok-soft); display: grid; grid-template-columns: repeat(var(--n, 5), 1fr);
+  margin: 10px 0 4px; list-style: none; padding: 0; }
+.steps.warn { --c: var(--warn); --c-soft: var(--warn-soft); }
+.steps.stop { --c: var(--bad); --c-soft: var(--bad-soft); }
+.steps li { position: relative; text-align: center; font-size: 11.5px; line-height: 1.25; color: var(--muted); min-width: 0; }
+.steps li::before { content: ""; position: absolute; top: 14px; left: -50%; width: 100%; height: 3px; background: var(--line); z-index: 0; }
+.steps li:first-child::before { display: none; }
+.steps li.done::before, .steps li.cur::before { background: var(--c); }
+.steps .dot { position: relative; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; margin: 0 auto 4px;
+  border-radius: 50%; background: var(--card); border: 2px solid var(--line); font-size: 14px; filter: grayscale(1); opacity: .6; }
+.steps li.done .dot { border-color: var(--c); background: var(--c-soft); filter: none; opacity: 1; }
+.steps li.cur .dot { border-color: var(--c); background: var(--c); filter: none; opacity: 1; box-shadow: 0 0 0 4px var(--c-soft); }
+.steps li.done, .steps li.cur { color: var(--text); }
+.steps li.cur b { color: var(--c); }
+.steps .at { display: block; font-size: 10.5px; color: var(--muted); }
+.steps-note { font-size: 12.5px; margin: 2px 0 4px; }
+.steps-note.warn { color: var(--warn); } .steps-note.stop { color: var(--bad); font-weight: 700; }
+@media (max-width: 420px) { .steps li { font-size: 10.5px; } .steps .at { display: none; } }
 @media (prefers-reduced-motion: reduce) { .order.ship-arrived { animation: none; } }
 /* các mốc đổi trạng thái trong chi tiết đơn: chấm màu trạng thái nối bằng đường dọc */
 .st-timeline { list-style: none; margin: 10px 0 0; padding: 0; font-size: 14px; }
@@ -337,6 +356,15 @@ body[data-role="user"] :is([onclick^="removeRec"], [onclick^="removeShortLink"],
 .wh-addr .muted { font-size: 13px; }
 .timeline .wh { display: block; margin-top: 2px; font-size: 13px; color: var(--teal); }
 .wh-list td { vertical-align: top; }
+.wh-area { margin: 10px 0 4px; }
+.wh-area > summary { cursor: pointer; list-style: none; flex-wrap: wrap; gap: 8px; }
+.wh-area .wh-list { margin: 0 14px 12px; width: calc(100% - 28px); }
+@media (max-width: 600px) {  /* điện thoại: mỗi kho 1 khối, địa chỉ cả dòng */
+  .wh-area .wh-list tr:first-child { display: none; }
+  .wh-area .wh-list tr { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .wh-area .wh-list td { padding: 0; border: 0; }
+  .wh-area .wh-list td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
 .lm-post .lm-couriers, .lm-post .lm-orders { padding: 0 14px; overflow-x: auto; }
 .lm-couriers td:nth-child(2) { white-space: nowrap; }
 .lm-orders summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
@@ -1424,6 +1452,7 @@ function orderCard(o) {
       ? `<span class="muted checked" title="Lần tra hành trình gần nhất">🕒 tra ${esc(dt(o.vc_checked))}</span>` : ""}</div>${o.vc_courier
       ? `<div class="courier" title="Nhân viên giao · ${esc(o.vc_courier.post)} · nhận đi giao ${esc(o.vc_courier.time)}">🧑‍✈️ <b>${esc(o.vc_courier.name)}</b>${o.vc_courier.phone
         ? ` · <a href="tel:${esc(o.vc_courier.phone)}" onclick="event.stopPropagation()">${esc(o.vc_courier.phone)}</a>` : ""} <span class="muted">· ${esc(o.vc_courier.time)}</span></div>` : ""}` : o.trang_thai === "Đã đặt" ? '<div class="no-vc">📭 Chưa có mã vận đơn</div>' : ""}
+    ${o.trang_thai === "Đã đặt" && o.vc_steps ? `<div onclick="event.stopPropagation();savedTrack(${o.id})" title="Xem hành trình">${shipSteps(o.vc_steps)}</div>` : ""}
     ${arrived(o) ? '<div class="arrived-note">✅ Hãng báo đã giao tới nơi · nhớ bấm 📦 Đã nhận hàng</div>' : ""}
     ${o.trang_thai === "Đã đặt" ? `<div class="actions"><button class="btn sm primary" onclick="event.stopPropagation();setStatus(${o.id},'Đã nhận')" title="Đã nhận hàng, chưa trả công">📦 Đã nhận hàng</button></div>`
       : payable(o) ? `<div class="actions"><button class="btn sm primary" onclick="event.stopPropagation();openPay(${o.id})">💳 Thanh toán công ${short(o.cong_dat)}</button></div>` : ""}
@@ -1700,6 +1729,19 @@ async function sell(id) {
   toast(r?.tach ? `#${id} ✅ bán ${n} cái · ${total - n} cái còn lại → đơn #${r.tach}` : `#${id} ✅ Hoàn thành`);
   closeModal(); refresh();
 }
+// thanh tiến trình giao hàng: các bước theo hãng (alert_rules.SHIP_STEPS), bước hiện tại = cur
+function shipSteps(s) {
+  if (!s?.steps?.length) return "";
+  const last = s.steps.length - 1, kind = s.stop ? "stop" : s.warn ? "warn" : "";
+  const items = s.steps.map((st, i) => {
+    const cls = i < s.cur || (i === s.cur && i === last) ? "done" : i === s.cur ? "cur" : "";
+    const label = i === s.cur && s.giao ? "🏍 Đang giao" : st.label;
+    return `<li class="${cls}" title="${esc(st.label)}${st.at ? " · " + esc(st.at) : ""}"><span class="dot">${st.icon}</span>
+      ${i === s.cur ? `<b>${i + 1}. ${esc(label)}</b>` : `${i + 1}. ${esc(label)}`}${st.at ? `<span class="at">${esc(st.at)}</span>` : ""}</li>`;
+  }).join("");
+  return `<ol class="steps ${kind}" style="--n:${s.steps.length}">${items}</ol>${s.stop
+    ? `<div class="steps-note stop">↩️ ${esc(s.stop)}</div>` : s.warn ? `<div class="steps-note warn">⚠️ ${esc(s.warn)}</div>` : ""}`;
+}
 // bấm mã vận đơn → mở đơn + hành trình đã lưu trong DB (track_logs), không gọi API hãng
 async function savedTrack(id) {
   await orderDetail(id);
@@ -1722,6 +1764,7 @@ async function trackOrder(id, saved = false) {
     ${r.error ? `<div class="meta">${esc(r.error)}</div>` : ""}
     ${r.web_url ? `<a class="btn sm" target="_blank" href="${esc(r.web_url)}">Mở trang tra cứu ↗</a>` : ""}
     ${note || again ? `<div class="meta">${note}${again}</div>` : ""}
+    ${shipSteps(r.steps)}
     <ul class="timeline">${r.events.map(e => {
       const w = whFor(`${e.location || ""} ${e.text}`);
       return `<li><div class="t">${e.time}${e.location ? " · " + esc(e.location) : ""}</div>${esc(e.text)}${w?.dia_chi ? `<span class="wh">📍 ${esc(w.dia_chi)}${w.ghi_chu ? ` · <i>${esc(w.ghi_chu)}</i>` : ""}</span>` : ""}</li>`;
@@ -2667,8 +2710,63 @@ async function viewLastMile() {
       <button class="btn" onclick="warehouseList()" title="Ghi địa chỉ thật của kho / bưu cục giao (tên đúng như trong hành trình)">🏭 Địa chỉ kho</button></div>
     <div class="meta" style="margin:6px 0 0">Tự tổng hợp từ hành trình đã lưu (mỗi lần bot / web tra hành trình là cập nhật).
       Chỉ J&amp;T ghi tên + SĐT nhân viên giao; SPX, GHN chỉ có tên kho / bưu cục giao cuối.</div>
+    <div id="wh-area"></div>
     <div id="lastmile"><div class="empty">⏳ Đang tải…</div></div>`;
   [state.lastMile] = await Promise.all([api("/last-mile"), loadWarehouses()]);
+  renderLastMile();
+  api("/warehouses/harvest").then(r => { state.whPending = r.pending; renderWhArea(); }).catch(() => {});
+}
+// ---------- kho theo khu vực (địa chỉ kho SPX tự điền từ hành trình) ----------
+const whKind = name => /mega soc|\bsoc\b|warehouse/i.test(name) ? ["🏭 Kho phân loại", "b-muted"]
+  : /hub|bưu cục|buu cuc|ĐGP|TTKT/i.test(name) ? ["📮 Kho giao", "b-paid"] : ["🏠 Kho", "b-muted"];
+const mapUrl = w => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(w.lat != null && w.lng != null ? `${w.lat},${w.lng}` : w.dia_chi || w.ten);
+function whAreas() {
+  const by = {};
+  for (const w of state.warehouses || []) (by[w.khu_vuc || ""] ||= []).push(w);
+  // khu vực "của bạn" = khu vực của các bưu cục / kho giao cuối hay tới nhất (tab này), không có thì nhiều đơn nhất
+  const score = {};
+  for (const c of state.lastMile || []) for (const p of c.posts) { const w = whFor(p.post); if (w?.khu_vuc) score[w.khu_vuc] = (score[w.khu_vuc] || 0) + p.don; }
+  const keys = Object.keys(by).sort((a, b) => (score[b] || 0) - (score[a] || 0)
+    || by[b].reduce((n, w) => n + w.don, 0) - by[a].reduce((n, w) => n + w.don, 0) || (a ? a.localeCompare(b) : 1));
+  return {by, keys: keys.filter(k => k).concat(by[""] ? [""] : []), mine: keys.find(k => k && score[k]) || keys[0]};
+}
+function renderWhArea() {
+  const el = $("#wh-area");
+  if (!el) return;
+  const {by, keys, mine} = whAreas();
+  const pend = state.whPending ? `<button class="btn sm" id="wh-harvest" onclick="harvestWarehouses()"
+      title="Các hành trình SPX lưu từ trước chưa có địa chỉ kho: tra lại SPX mỗi mã 1 lần (cách nhau vài giây)">📍 Lấy địa chỉ kho từ ${state.whPending} hành trình SPX cũ</button>` : "";
+  if (!keys.length) { el.innerHTML = pend ? `<div class="toolbar">${pend}</div>` : ""; return; }
+  const area = keys.includes(state.whArea) ? state.whArea : mine;
+  const q = foldText(state.lmQ || "");
+  const list = (by[area] || []).filter(w => !q || foldText([w.ten, w.dia_chi, w.ghi_chu].join(" ")).includes(q))
+    .sort((a, b) => b.don - a.don || a.ten.localeCompare(b.ten));
+  el.innerHTML = `<details class="card wh-area" ${state.whAreaClosed ? "" : "open"} ontoggle="state.whAreaClosed=!this.open">
+    <summary class="head"><b>🏭 Kho theo khu vực</b> <span class="meta">${(state.warehouses || []).length} kho · SPX tự ghi địa chỉ khi tra hành trình</span></summary>
+    <div class="toolbar" style="padding:0 14px"><span class="seg">${keys.map(k => `<button class="${k === area ? "on" : ""}" onclick="state.whArea=${jsq(k)};renderWhArea()">${
+      esc(k || "Chưa rõ khu vực")}${k === mine ? " ⭐" : ""}<span class="n">${by[k].length}</span></button>`).join("")}</span>${pend}</div>
+    <div class="scroll"><table class="wh-list"><tr><th>Kho</th><th>Địa chỉ</th><th class="r">Đơn qua</th><th>Gần nhất</th></tr>
+      ${list.map(w => { const [kind, cls] = whKind(w.ten); return `<tr>
+        <td><b>${esc(w.ten)}</b><div><span class="badge ${cls}">${kind}</span></div>${w.ghi_chu ? `<div class="muted">${esc(w.ghi_chu)}</div>` : ""}</td>
+        <td>${w.dia_chi ? `${esc(w.dia_chi)} <button class="btn xs" title="Chép địa chỉ" onclick="copyText(${jsq(w.dia_chi)})">📋</button>` : '<span class="muted">chưa có địa chỉ</span>'}
+          ${w.dia_chi || w.lat != null ? `<a class="btn xs" href="${esc(mapUrl(w))}" target="_blank" rel="noopener" title="Mở Google Maps">🗺 Bản đồ</a>` : ""}
+          <button class="btn xs" title="Sửa" onclick="warehouseForm(${w.id})">✏️</button></td>
+        <td class="r"><b>${w.don || 0}</b></td><td class="muted">${w.last ? dt(w.last.replace("T", " ")) : "–"}</td></tr>`; }).join("")
+        || `<tr><td colspan="4" class="muted">Không có kho nào khớp</td></tr>`}</table></div></details>`;
+}
+async function harvestWarehouses() {
+  const btn = $("#wh-harvest");
+  let total = 0;
+  for (;;) {
+    if (btn) { btn.disabled = true; btn.textContent = `⏳ Đang lấy địa chỉ… còn ${state.whPending} hành trình`; }
+    const r = await api("/warehouses/harvest?budget=40", {method: "POST"});
+    total += r.done;
+    state.whPending = r.pending;
+    if (r.error) { toast("Dừng lấy địa chỉ: " + r.error, true); break; }
+    if (!r.pending || !(r.done + r.failed)) break;
+  }
+  await loadWarehouses();
+  toast(`📍 Đã tra lại ${total} hành trình SPX – ${(state.warehouses || []).filter(w => w.dia_chi).length} kho có địa chỉ`, "ok");
   renderLastMile();
 }
 function renderLastMile() {
@@ -2690,6 +2788,7 @@ function renderLastMile() {
       <div class="grid cards lm-grid">${posts.map(p => lastMilePost(p)).join("")}</div>`;
   }).join("");
   $("#lastmile").innerHTML = html || `<div class="empty">${q ? "Không có gì khớp" : "Chưa có đơn nào tới bưu cục giao cuối trong hành trình đã lưu"}</div>`;
+  renderWhArea();
 }
 function lastMilePost(p) {
   const couriers = p.couriers.length ? `<div class="lm-couriers"><table><tr><th>Nhân viên giao</th><th>SĐT</th><th class="r">Đã giao</th><th>Hay giao tới</th></tr>
@@ -2812,7 +2911,7 @@ async function warehouseList() {
       Mốc hành trình nhắc tới tên đó sẽ hiện kèm địa chỉ.</div>
     <div class="scroll"><table class="wh-list">${list.map(w => `<tr class="click" onclick="warehouseForm(${w.id})">
         <td><b>${esc(w.ten)}</b>${w.ghi_chu ? `<div class="muted">${esc(w.ghi_chu)}</div>` : ""}</td>
-        <td>${esc(w.dia_chi || "–")}</td></tr>`).join("") || `<tr><td class="muted">Chưa ghi kho nào</td></tr>`}</table></div>
+        <td>${esc(w.dia_chi || "–")}${w.khu_vuc ? `<div class="muted">📍 ${esc(w.khu_vuc)}</div>` : ""}</td></tr>`).join("") || `<tr><td class="muted">Chưa ghi kho nào</td></tr>`}</table></div>
     ${missing.length ? `<div class="meta" style="margin-top:10px">Kho đã gặp trong hành trình, chưa có địa chỉ:</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${missing.map(p =>
         `<button class="btn xs" onclick="warehouseForm(0, ${jsq(p)})">＋ ${esc(p)}</button>`).join("")}</div>` : ""}
@@ -2825,6 +2924,8 @@ function warehouseForm(id, name) {
     <div class="form">
       ${field(["ten", "Tên kho / bưu cục (đúng như trong hành trình)", "text", w.ten || "", {full: true, list: whSeen(), ph: "vd 20-HNI Abc 1 Hub"}])}
       ${field(["dia_chi", "Địa chỉ", "textarea", w.dia_chi || "", {full: true, ph: "Số nhà, đường, phường, quận…"}])}
+      ${field(["khu_vuc", "Khu vực (tỉnh / thành)", "text", w.khu_vuc || "", {full: true, ph: "vd Hà Nội",
+        list: [...new Set((state.warehouses || []).map(x => x.khu_vuc).filter(Boolean))]}])}
       ${field(["ghi_chu", "Ghi chú", "text", w.ghi_chu || "", {full: true, ph: "giờ mở cửa, SĐT bưu cục, cách tới…"}])}
     </div>
     <div class="foot">${id ? `<button class="btn bad left" onclick="deleteWarehouse(${id})">🗑 Xóa</button>` : ""}

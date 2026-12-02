@@ -163,6 +163,47 @@ OUT_FOR_DELIVERY_KEYWORDS: dict[str, list[str]] = {
 }
 
 
+# thanh tiến trình giao hàng trên web (tracking.ship_steps): 5 bước chung, mỗi hãng tự đặt tên + cách nhận ra từng bước.
+# Mỗi bước: (tên, biểu tượng, [luật]); luật = {"kw": cụm có trong 1 mốc, "exclude": bỏ mốc có cụm này,
+# "after": phải có 1 mốc CŨ HƠN chứa 1 cụm này (vd SPX: kho "…Hub" chỉ là kho giao khi đã qua Mega SOC, kho "…Hub"
+# trước đó là kho lấy hàng)}. Bước hiện tại = bước cao nhất có mốc khớp; bước 1 = có hành trình; bước 5 còn khớp
+# DONE_MILESTONES; bước 4 còn khớp nơi giao của người dùng (ALERT / NEAR_KEYWORDS, VC_* trong .env).
+_TAO, _LAY, _GIAO, _XONG = ("Tạo đơn", "📝"), ("Lấy hàng", "📦"), ("Chuẩn bị giao", "🚚"), ("Đã giao", "✅")
+_DELIVERED = [{"kw": ["giao hàng thành công", "đã ký nhận"]}]
+SHIP_STEPS: dict[str, list[tuple]] = {
+    "SPX": [
+        (*_TAO, []),
+        (*_LAY, [{"kw": ["lấy hàng thành công", "người gửi đã gửi hàng"]}]),
+        ("Phân loại", "🏭", [{"kw": ["đã đến kho", "phân loại", "trung chuyển", "lên xe", "xuất khỏi kho"]}]),
+        (*_GIAO, [{"kw": ["sắp xếp tài xế", "đang giao hàng", "sẵn sàng để giao", "giao hàng không thành công"]},
+                  {"kw": ["đã đến kho"], "exclude": ["Mega SOC", "Warehouse"], "after": ["Mega SOC"]}]),
+        (*_XONG, _DELIVERED),
+    ],
+    "J&T": [
+        (*_TAO, []),
+        (*_LAY, [{"kw": ["đã nhận hàng"]}]),
+        ("Đang vận chuyển", "🚛", [{"kw": ["đang chuyển hàng đến", "hàng đã được chuyển đến"]}]),
+        # tới bưu cục giao: "Hàng đã được chuyển đến (HNI) <bưu cục>" sau khi đã qua kho TTKT / ĐGP
+        (*_GIAO, [{"kw": ["đang giao hàng"]},
+                  {"kw": ["hàng đã được chuyển đến"], "exclude": ["HUB", "TTKT", "ĐGP"], "after": ["TTKT", "ĐGP", "HUB"]}]),
+        (*_XONG, _DELIVERED),
+    ],
+    "GHN": [
+        (*_TAO, []),
+        (*_LAY, [{"kw": ["lấy hàng thành công", "nhập bưu cục lấy"]}]),
+        ("Đang vận chuyển", "🚛", [{"kw": ["trung chuyển", "phân loại", "nhập hàng vào kho", "xuất hàng", "sẵn sàng xuất"]}]),
+        (*_GIAO, [{"kw": ["nhập hàng vào bưu cục giao", "nhập bưu cục giao", "sẵn sàng giao hàng", "đang giao hàng",
+                          "giao hàng không thành công"]}]),
+        (*_XONG, _DELIVERED),
+    ],
+}
+SHIP_STEPS["*"] = SHIP_STEPS["J&T"]  # hãng khác: tên bước chung "Đang vận chuyển"
+
+
+def ship_steps_for(carrier: str) -> list[tuple]:
+    return SHIP_STEPS.get(carrier) or SHIP_STEPS["*"]
+
+
 def _for(table: dict[str, list[str]], carrier: str) -> list[str]:
     return table.get("*", []) + table.get(carrier, [])
 

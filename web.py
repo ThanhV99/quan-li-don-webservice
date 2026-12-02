@@ -77,7 +77,8 @@ product_name_known product_picks product_price sale_groups search_orders shop_na
 # hàm KHÔNG thuần của các module logic (đọc/ghi database, gọi hãng, theo giờ hiện tại); mọi hàm khác của
 # tracking / sale_text / utils / alert_rules chỉ tính từ tham số → bot được nhớ kết quả (đỡ gọi lại money() …)
 SVC_IMPURE = {"tracking": {"delivery_level", "with_saved_fallback", "relevel_order", "save_result",
-                           "last_mile_summary", "throttle"}}
+                           "last_mile_summary", "throttle", "warehouse_usage", "spx_logs_without_places",
+                           "mark_places_tried"}}
 SVC_PURE_DB = {"name_key", "norm_phone"}
 # module thuần bot TẢI MÃ NGUỒN về chạy tại chỗ (đỡ hàng trăm lượt gọi money() … qua mạng khi web ở Render): code chỉ
 # nằm ở web; hằng số (kể cả lấy từ .env của web: VC_*, ADDR_ALIASES) bot ghi đè bằng giá trị bên web (__info__);
@@ -690,8 +691,9 @@ def order_out(r, times: dict | None = ...) -> dict:
     # đơn sắp giao: phân biệt 🏍 đang giao (mốc mới nhất = nhân viên đã nhận đi giao, kèm tên + SĐT nếu hãng ghi – J&T)
     # với 📮 sắp giao (mới tới bưu cục giao cuối) – như bot /danggiao
     d["vc_giao"], d["vc_courier"] = False, None
-    if d["vc_near"] == 1 and log:
-        res = tracking.result_from_dict(json.loads(log["data"]))
+    res = tracking.result_from_dict(json.loads(log["data"])) if log else None
+    d["vc_steps"] = tracking.ship_steps(res)  # thanh 5 bước giao hàng (alert_rules.SHIP_STEPS)
+    if d["vc_near"] == 1 and res:
         if tracking.out_for_delivery(res):
             d["vc_giao"] = True
             if (c := tracking.courier_of(res)) and c["event"] is res.events[0]:
@@ -1143,12 +1145,42 @@ def delete_shop(sid: int):
 # sổ địa chỉ kho / bưu cục của hãng (tab 🏍 Giao hàng); đăng ký trước /api/{table}/{rec_id} chung
 @app.get("/api/warehouses")
 def warehouses():
-    return [dict(r) for r in db.list_warehouses()]
+    """Sổ kho + số hành trình đã lưu đi qua kho (don) và mốc gần nhất (last)."""
+    usage = tracking.warehouse_usage()
+    return [{**dict(r), **usage.get(r["ten_key"], {"don": 0, "last": ""})} for r in db.list_warehouses()]
 
 
-async def _warehouse_body(request: Request) -> tuple[str, str, str]:
+@app.get("/api/warehouses/harvest")
+def harvest_pending():
+    return {"pending": len(tracking.spx_logs_without_places())}
+
+
+@app.post("/api/warehouses/harvest")
+async def harvest_addresses(budget: int = 40):
+    """Tra lại SPX các hành trình lưu từ trước khi có địa chỉ kho (mỗi mã 1 lần) → điền sổ kho.
+    budget = số giây tối đa cho lượt này (giao diện gọi lặp tới khi hết); cách nhau theo giới hạn chung của SPX."""
+    start, done, failed, error = time.monotonic(), 0, 0, ""
+    codes = tracking.spx_logs_without_places()
+    for code in codes:
+        if time.monotonic() - start > max(5, min(budget, 240)):
+            break
+        res = await tracking.track(code, "SPX")
+        if res.ok and res.events:
+            tracking.save_result(res, code)
+            done += 1
+        elif res.ok or "Không tìm thấy" in res.error:  # SPX không còn mã này → thôi, không thử lại
+            tracking.mark_places_tried(code)
+            failed += 1
+        else:  # lỗi mạng / SPX chặn: dừng, lần sau thử lại
+            error = res.error
+            break
+    return {"done": done, "failed": failed, "pending": len(codes) - done - failed, "error": error}
+
+
+async def _warehouse_body(request: Request) -> tuple:
     b = await request.json()
-    return str(b.get("ten") or ""), str(b.get("dia_chi") or ""), str(b.get("ghi_chu") or "")
+    return (str(b.get("ten") or ""), str(b.get("dia_chi") or ""), str(b.get("ghi_chu") or ""),
+            None if b.get("khu_vuc") is None else str(b.get("khu_vuc")))
 
 
 @app.post("/api/warehouses")
@@ -1395,7 +1427,7 @@ def _track_out(res) -> dict:
     return {
         "saved_at": res.saved_at, "stale": res.stale,
         "carrier": res.carrier, "code": res.tracking_no, "ok": res.ok, "error": res.error,
-        "milestone": res.milestone, "web_url": res.web_url,
+        "milestone": res.milestone, "web_url": res.web_url, "steps": tracking.ship_steps(res) if res.ok else None,
         "eta": res.eta.strftime("%d/%m/%Y") if res.eta else None,
         "events": [{"time": e.time.strftime("%d/%m %H:%M"), "text": e.description, "location": e.location}
                    for e in res.events],

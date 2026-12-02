@@ -406,6 +406,10 @@ CREATE TABLE IF NOT EXISTS warehouses (
     ten_key     TEXT NOT NULL UNIQUE,      -- name_key(ten): không trùng tên (hoa / thường, khoảng trắng)
     dia_chi     TEXT,
     ghi_chu     TEXT,
+    khu_vuc     TEXT,                      -- tỉnh / thành (SPX tự điền từ địa chỉ)
+    lat         REAL,
+    lng         REAL,
+    nguon       TEXT,                      -- hãng tự điền địa chỉ (SPX); NULL = gõ tay
     updated_at  TEXT NOT NULL
 );
 
@@ -794,6 +798,10 @@ def _init_db_full():
             conn.execute("ALTER TABLE orders ADD COLUMN chien_dich INTEGER")
         if "bonus_thu" not in cols:
             conn.execute("ALTER TABLE orders ADD COLUMN bonus_thu INTEGER DEFAULT 0")
+        wh_cols = table_columns(conn, "warehouses")
+        for col, typ in (("khu_vuc", "TEXT"), ("lat", "REAL"), ("lng", "REAL"), ("nguon", "TEXT")):
+            if col not in wh_cols:  # địa chỉ kho lấy từ SPX
+                conn.execute(f"ALTER TABLE warehouses ADD COLUMN {col} {typ}")
         for col, typ in (("shop", "TEXT"), ("mau", "TEXT"), ("mo_ta", "TEXT"), ("bh_kich", "TEXT"), ("bh_thang", "INTEGER")):
             if col not in cols:  # mô tả chi tiết + bảo hành từng đơn
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
@@ -1168,6 +1176,12 @@ def save_track_log(code: str, carrier: str, milestone: str, data: str, final: bo
                ON CONFLICT(ma_don) DO UPDATE SET carrier = excluded.carrier, milestone = excluded.milestone,
                    data = excluded.data, final = excluded.final, updated_at = excluded.updated_at""",
             (code, carrier, milestone, data, int(final), _now()))
+
+
+def set_track_log_data(code: str, data: str):
+    """Sửa data bản lưu mà không đổi giờ tra (updated_at)."""
+    with connect() as conn:
+        conn.execute("UPDATE track_logs SET data = ? WHERE ma_don = ?", (data, code))
 
 
 def unfinished_logs(older_than_hours: float):
@@ -2022,7 +2036,34 @@ def list_warehouses():
         return conn.execute("SELECT * FROM warehouses ORDER BY ten").fetchall()
 
 
-def save_warehouse(wid: int | None, ten: str, dia_chi: str = "", ghi_chu: str = "") -> int:
+def learn_warehouses(places: dict, carrier: str):
+    """Địa chỉ kho hãng gửi kèm hành trình (SPX) → sổ kho: kho mới thì thêm; kho đã có thì chỉ điền ô còn trống
+    (địa chỉ / khu vực / tọa độ gõ tay giữ nguyên)."""
+    with connect() as conn:
+        for ten, p in places.items():
+            ten = " ".join((ten or "").split())
+            if not ten or not p.get("dia_chi"):
+                continue
+            key = name_key(ten)
+            row = conn.execute("SELECT * FROM warehouses WHERE ten_key = ?", (key,)).fetchone()
+            if not row:
+                conn.execute("INSERT INTO warehouses (ten, ten_key, dia_chi, khu_vuc, lat, lng, nguon, updated_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ten_key) DO NOTHING",
+                             (ten, key, p["dia_chi"], p.get("khu_vuc") or None, p.get("lat"), p.get("lng"), carrier, _now()))
+                continue
+            new = {"dia_chi": None if row["dia_chi"] else p["dia_chi"],
+                   "khu_vuc": None if row["khu_vuc"] else p.get("khu_vuc") or None,
+                   "lat": None if row["lat"] is not None else p.get("lat"),
+                   "lng": None if row["lng"] is not None else p.get("lng")}
+            new = {k: v for k, v in new.items() if v is not None}
+            if new:
+                if "dia_chi" in new:
+                    new["nguon"] = carrier
+                conn.execute(f"UPDATE warehouses SET {', '.join(f'{k} = ?' for k in new)} WHERE id = ?",
+                             [*new.values(), row["id"]])
+
+
+def save_warehouse(wid: int | None, ten: str, dia_chi: str = "", ghi_chu: str = "", khu_vuc: str | None = None) -> int:
     """Thêm (wid None) hoặc sửa 1 kho. Tên trùng kho khác (không phân biệt hoa thường) → ValueError."""
     ten = " ".join((ten or "").split())
     if not ten:
@@ -2033,12 +2074,16 @@ def save_warehouse(wid: int | None, ten: str, dia_chi: str = "", ghi_chu: str = 
         other = conn.execute("SELECT id FROM warehouses WHERE ten_key = ?", (key,)).fetchone()
         if other and other["id"] != wid:
             raise ValueError(f"Đã có kho “{ten}” (#{other['id']})")
+        if khu_vuc is not None:
+            khu_vuc = " ".join(khu_vuc.split()) or None
         if wid is None:
-            return conn.execute("INSERT INTO warehouses (ten, ten_key, dia_chi, ghi_chu, updated_at) VALUES (?, ?, ?, ?, ?) "
-                                "RETURNING id", (ten, key, dia_chi, ghi_chu, _now())).fetchone()[0]
+            return conn.execute("INSERT INTO warehouses (ten, ten_key, dia_chi, ghi_chu, khu_vuc, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                                "RETURNING id", (ten, key, dia_chi, ghi_chu, khu_vuc, _now())).fetchone()[0]
         if not conn.execute("UPDATE warehouses SET ten = ?, ten_key = ?, dia_chi = ?, ghi_chu = ?, updated_at = ? WHERE id = ?",
                             (ten, key, dia_chi, ghi_chu, _now(), wid)).rowcount:
             raise LookupError("Không tìm thấy kho")
+        if khu_vuc is not None:  # form gửi khu vực (trống = bỏ khu vực)
+            conn.execute("UPDATE warehouses SET khu_vuc = ? WHERE id = ?", (khu_vuc, wid))
         return wid
 
 

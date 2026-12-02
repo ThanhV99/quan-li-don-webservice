@@ -41,6 +41,7 @@ class TrackEvent:
     description: str
     location: str = ""
     code: str = ""
+    address: str = ""  # địa chỉ kho của mốc (SPX ghi sẵn full_address)
 
 
 @dataclass
@@ -55,6 +56,7 @@ class TrackResult:
     events: list[TrackEvent] = field(default_factory=list)  # mới nhất trước
     saved_at: str = ""  # lấy từ bảng track_logs (hành trình đã kết thúc), không gọi API: giờ lưu "YYYY-MM-DD HH:MM:SS"
     stale: bool = False  # tra hãng lỗi, đang trả bản lưu cũ (with_saved_fallback)
+    places: dict | None = None  # SPX: {tên kho: {dia_chi, khu_vuc, lat, lng}} (kho đang ở + kho kế tiếp); None = hãng không có
 
 
 def is_spx(tracking_no: str | None, carrier: str | None = None) -> bool:
@@ -106,6 +108,26 @@ def phone_last4(phone: str | None) -> str:
     return digits[-4:] if len(digits) >= 4 else ""
 
 
+SPX_AREA_RE = re.compile(r"^(?:Thành phố|Tỉnh|TP\.?)\s+(.+?)\s+(?=Phường|Xã|Quận|Huyện|Thị xã|Thị trấn|Đặc khu)", re.I)
+
+
+def spx_place(loc: dict) -> dict | None:
+    """current_location / next_location của SPX → {dia_chi, khu_vuc, lat, lng} (không có địa chỉ → None).
+    full_address dạng "VN Thành phố Hà Nội Phường Abc   số 1 ngõ 2 …" → bỏ "VN", gộp khoảng trắng; khu_vuc = tỉnh / thành."""
+    addr = " ".join((loc.get("full_address") or "").split()).strip(" ,")
+    if not addr:
+        return None
+    addr = re.sub(r"^VN\s+", "", addr)
+    area = (m[1].strip() if (m := SPX_AREA_RE.match(addr)) else "")
+
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    return {"dia_chi": addr, "khu_vuc": area, "lat": num(loc.get("lat")), "lng": num(loc.get("lng"))}
+
+
 async def track_spx(tracking_no: str) -> TrackResult:
     code = tracking_no.strip().upper()
     res = TrackResult("SPX", code, ok=False)
@@ -121,16 +143,23 @@ async def track_spx(tracking_no: str) -> TrackResult:
         return res
 
     records = ((data.get("data") or {}).get("sls_tracking_info") or {}).get("records") or []
+    res.places = {}
     for r in records:
+        for loc in (r.get("current_location") or {}, r.get("next_location") or {}):  # kho đang ở + kho sắp tới
+            name = " ".join((loc.get("location_name") or "").split())
+            if name and name not in res.places and (p := spx_place(loc)):
+                res.places[name] = p
         desc = " ".join((r.get("description") or r.get("tracking_name") or "").split())
         prev = res.events[-1] if res.events else None
         if prev and prev.description == desc:
             continue  # SPX hay lặp 1 dòng nhiều lần liền nhau
+        cur = r.get("current_location") or {}
         res.events.append(TrackEvent(
             time=datetime.fromtimestamp(r.get("actual_time") or 0),
             description=desc,
-            location=((r.get("current_location") or {}).get("location_name") or "").strip(),
+            location=(cur.get("location_name") or "").strip(),
             code=r.get("tracking_code") or "",
+            address=(spx_place(cur) or {}).get("dia_chi", ""),
         ))
     if records:
         latest = records[0]
@@ -379,6 +408,53 @@ def out_for_delivery(res: TrackResult | None) -> bool:
     return any(fold(k) and fold(k) in text for k in alert_rules.out_for_delivery_keywords_for(res.carrier))
 
 
+def ship_steps(res: TrackResult | None) -> dict | None:
+    """Thanh tiến trình giao hàng (alert_rules.SHIP_STEPS theo hãng): {steps: [{label, icon, at}], cur (0-based),
+    giao (đang trên đường giao), warn (mốc mới nhất báo lỗi), stop (hủy / hoàn)}. None = chưa có hành trình."""
+    if not res or not res.events:
+        return None
+    defs = alert_rules.ship_steps_for(res.carrier)
+    texts = [fold(f"{ev.location} {ev.description}") for ev in res.events]  # mới nhất trước
+    has = lambda t, words: any(fold(w) and fold(w) in t for w in words)
+    if not is_delivered(res):
+        # hủy / hoàn: dừng ở bước đã tới TRƯỚC mốc hủy đầu tiên (đường hàng quay về người bán không tính tiến độ)
+        stops = alert_rules.cancel_keywords_for(res.carrier) + alert_rules.final_keywords_for(res.carrier)
+        cut = next((j for j in range(len(texts) - 1, -1, -1) if has(texts[j], stops)), None)
+        if cut is not None or is_final(res):
+            before = res.events[cut + 1:] if cut is not None else res.events
+            out = ship_steps(TrackResult(res.carrier, res.tracking_no, True, events=before or [TrackEvent(res.events[-1].time, "")]))
+            out.update(giao=False, warn="", stop="Đã hủy / hoàn" if is_final(res) else "Đang hoàn / hủy")
+            return out
+    at: dict[int, datetime] = {0: res.events[-1].time}
+    for i, (_, _, rules) in enumerate(defs):
+        for rule in rules:
+            for j in range(len(texts) - 1, -1, -1):  # cũ nhất trước → giờ đầu tiên tới bước này
+                t = texts[j]
+                if (has(t, rule.get("kw", [])) and not has(t, rule.get("exclude", []))
+                        and (not rule.get("after") or any(has(o, rule["after"]) for o in texts[j + 1:]))):
+                    if i not in at or res.events[j].time < at[i]:
+                        at[i] = res.events[j].time
+                    break
+    last = len(defs) - 1
+    if is_delivered(res):
+        at.setdefault(last, res.events[0].time)
+    elif not any(has(texts[0], r.get("kw", [])) for r in defs[last][2]):  # "đã giao" chỉ tính khi là trạng thái hiện tại
+        at.pop(last, None)
+
+    def near(r: TrackResult) -> bool:  # tới nơi giao của người dùng (VC_* trong .env)
+        return bool(match_keywords(r, alert_rules.keywords_for(r.carrier)) or match_keywords(
+            r, alert_rules.near_keywords_for(r.carrier), exclude=alert_rules.near_exclude_for(r.carrier)))
+    if last - 1 not in at and near(res):
+        at[last - 1] = next((ev.time for ev in reversed(res.events)
+                             if near(TrackResult(res.carrier, "", True, events=[ev]))), res.events[0].time)
+    cur = max(at)
+    latest = texts[0]
+    warn = res.events[0].description if cur < last and has(latest, alert_rules.FAIL_KEYWORDS) else ""
+    return {"steps": [{"label": lb, "icon": ic, "at": at[i].strftime("%H:%M %d/%m") if i in at else ""}
+                      for i, (lb, ic, _) in enumerate(defs)],
+            "cur": cur, "giao": cur == last - 1 and out_for_delivery(res), "warn": warn, "stop": ""}
+
+
 def level_interval_hours(level: int) -> float | None:
     """Chu kỳ tra của mức sắp giao / kho cuối (giờ); đơn thường: None (theo TRACK_INTERVAL_HOURS của bot)."""
     return {VC_NEAR: alert_rules.NEAR_CHECK_HOURS, VC_HUB: alert_rules.HUB_CHECK_HOURS,
@@ -404,17 +480,20 @@ def relevel_order(order, res: TrackResult) -> int | None:
 
 
 def result_to_dict(res: TrackResult) -> dict:
-    return {"carrier": res.carrier, "tracking_no": res.tracking_no, "milestone": res.milestone,
-            "eta": res.eta.isoformat() if res.eta else None,
-            "events": [{"time": e.time.isoformat(), "description": e.description, "location": e.location, "code": e.code}
-                       for e in res.events]}
+    d = {"carrier": res.carrier, "tracking_no": res.tracking_no, "milestone": res.milestone,
+         "eta": res.eta.isoformat() if res.eta else None,
+         "events": [{"time": e.time.isoformat(), "description": e.description, "location": e.location, "code": e.code,
+                     **({"address": e.address} if e.address else {})} for e in res.events]}
+    if res.places is not None:
+        d["places"] = res.places
+    return d
 
 
 def result_from_dict(d: dict) -> TrackResult:
     return TrackResult(d["carrier"], d["tracking_no"], ok=True, milestone=d.get("milestone") or "",
-                       eta=datetime.fromisoformat(d["eta"]) if d.get("eta") else None,
+                       eta=datetime.fromisoformat(d["eta"]) if d.get("eta") else None, places=d.get("places"),
                        events=[TrackEvent(datetime.fromisoformat(e["time"]), e["description"], e.get("location") or "",
-                                          e.get("code") or "") for e in d.get("events", [])])
+                                          e.get("code") or "", e.get("address") or "") for e in d.get("events", [])])
 
 
 # J&T ghi tên + SĐT nhân viên giao trong mốc "đang giao hàng" (SPX, GHN không có thông tin người giao)
@@ -456,6 +535,43 @@ def save_result(res: TrackResult, tracking_no: str | None = None):
     if key and res.ok and res.events:
         db.save_track_log(key, res.carrier, res.milestone, json.dumps(result_to_dict(res), ensure_ascii=False),
                           is_final(res))
+    if res.ok and res.places:  # SPX ghi sẵn địa chỉ kho → điền sổ địa chỉ kho (không đè địa chỉ đã gõ tay)
+        db.learn_warehouses(res.places, res.carrier)
+
+
+def warehouse_usage() -> dict:
+    """{name_key tên kho: {don, last}} = số hành trình đã lưu đi qua kho đó (tên kho nằm trong mốc / places), mốc gần nhất.
+    Đọc track_logs, không gọi API."""
+    with db.connect() as conn:
+        names = [(r["ten_key"], fold(r["ten"])) for r in conn.execute("SELECT ten, ten_key FROM warehouses")]
+        logs = conn.execute("SELECT data FROM track_logs").fetchall()
+    out: dict[str, dict] = {}
+    for lg in logs:
+        d = json.loads(lg["data"])
+        evs = [(fold(e.get("description") or "") + " " + fold(e.get("location") or ""), e["time"]) for e in d.get("events", [])]
+        places = {fold(p) for p in (d.get("places") or {})}
+        for key, name in names:
+            times = [t for text, t in evs if name and name in text]
+            if times or name in places:
+                u = out.setdefault(key, {"don": 0, "last": ""})
+                u["don"] += 1
+                u["last"] = max(u["last"], max(times, default="")[:16])
+    return out
+
+
+def spx_logs_without_places() -> list[str]:
+    """Mã SPX đã lưu hành trình từ trước khi lưu địa chỉ kho (chưa có "places") → tra lại 1 lần để lấy địa chỉ."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT ma_don, data FROM track_logs WHERE carrier = 'SPX' ORDER BY updated_at DESC").fetchall()
+    return [r["ma_don"] for r in rows if '"places"' not in r["data"]]
+
+
+def mark_places_tried(code: str):
+    """Tra lại không được (mã quá cũ…) → ghi places rỗng vào bản lưu để không thử nữa (giữ nguyên hành trình, giờ tra)."""
+    if row := db.get_track_log(code):
+        d = json.loads(row["data"])
+        d.setdefault("places", {})
+        db.set_track_log_data(code, json.dumps(d, ensure_ascii=False))
 
 
 # ---------- bưu cục / kho giao cuối + nhân viên giao (web tab 🏍 Giao hàng, tổng hợp từ track_logs) ----------
