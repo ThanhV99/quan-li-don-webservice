@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Quản lí đơn – TikTok còn hàng + tra GHN",
-  "version": "1.2",
-  "description": "Bấm nút trên web quản lí đơn: mở từng link TikTok Shop (đọc số còn hàng) hoặc trang tra cứu GHN (đọc hành trình, bạn tự giải captcha) trong Chrome này rồi gửi kết quả về web.",
+  "name": "Quản lí đơn – TikTok còn hàng + tra GHN, J&T",
+  "version": "1.3",
+  "description": "Bấm nút trên web quản lí đơn: mở từng link TikTok Shop (đọc số còn hàng) hoặc trang tra cứu GHN / J&T (đọc hành trình, bạn tự qua bước xác minh) trong Chrome này rồi gửi kết quả về web.",
   "permissions": [
     "scripting"
   ],
   "host_permissions": [
     "https://*.tiktok.com/*",
-    "https://donhang.ghn.vn/*"
+    "https://donhang.ghn.vn/*",
+    "https://jtexpress.vn/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -41,6 +42,15 @@
         "ghn_content.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://jtexpress.vn/*"
+      ],
+      "js": [
+        "jt_content.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

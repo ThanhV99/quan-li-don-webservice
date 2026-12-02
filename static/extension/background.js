@@ -10,13 +10,19 @@ const isTikTok = u => { try { return /(^|\.)tiktok\.com$/.test(new URL(u).hostna
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === "ghn-resp" || msg.type === "ghn-state") { ghnEvent(msg, sender.tab && sender.tab.id); return; }
+  if (msg.type === "jt-page" || msg.type === "jt-state") { jtEvent(msg, sender.tab && sender.tab.id); return; }
   if (msg.type === "stop") { if (running) running.stop = true; reply({ok: true}); return; }
-  if (msg.type !== "check" && msg.type !== "ghn") return;
+  if (msg.type !== "check" && msg.type !== "ghn" && msg.type !== "jt") return;
   if (running) { reply({busy: true}); return; }
   reply({started: true});
   if (msg.type === "ghn") {
     const items = (msg.items || []).filter(it => it && /^[A-Z0-9]{6,20}$/.test(it.code || "")).slice(0, 100);
     runGhn(items, sender.tab.id);
+    return;
+  }
+  if (msg.type === "jt") {
+    const items = (msg.items || []).filter(it => it && /^[A-Z0-9]{6,20}$/i.test(it.code || "")).slice(0, 100);
+    runJt(items, sender.tab.id);
     return;
   }
   const items = (msg.items || []).filter(it => it && isTikTok(it.link)).slice(0, 200);
@@ -160,6 +166,73 @@ async function runGhn(items, webTab) {
     ghnWait = null;
     if (tab) chrome.tabs.remove(tab.id).catch(() => {});
     await send({qld: "ghn-done", stopped: !!running.stop, reason: running.reason || null});
+    running = null;
+  }
+}
+
+// ---------- J&T: jtexpress.vn bắt kiểm tra Cloudflare (12/2026) → mở trang tra cứu đã điền mã + 4 số cuối SĐT,
+// người dùng tự qua bước xác minh khi J&T hỏi, jt_content.js gửi về hành trình trang hiện ra ----------
+const JT_GAP_MS = [3000, 5000];
+const JT_LOAD_MS = 30000;              // chờ trang tự qua bước xác minh + hiện hành trình
+const JT_CAPTCHA_SHOW_MS = 3000;       // J&T bắt bấm ô xác minh → đưa tab lên trước
+let jtWait = null;                     // {tabId, code, resolve, captcha, captchaSince}
+
+function jtEvent(msg, tabId) {
+  const w = jtWait;
+  if (!w || tabId !== w.tabId || String(msg.code || "").toUpperCase() !== w.code.toUpperCase()) return;
+  if (msg.type === "jt-state") {
+    w.captcha = !!msg.captcha;
+    if (w.captcha && !w.captchaSince) w.captchaSince = Date.now();
+    if (!w.captcha) w.captchaSince = 0;
+    if (msg.failed) w.resolve({ok: false, error: "J&T báo chưa xác minh được – thử lại sau vài phút"});
+    return;
+  }
+  w.resolve(msg.html ? {ok: true, html: msg.html}
+    : {ok: false, error: "Trang J&T không có hành trình (sai mã hoặc 4 số cuối SĐT?)"});
+}
+
+async function jtOne(tabId, item, webTab, send) {
+  if (!/^\d{4}$/.test(item.phone4 || "")) return {ok: false, error: "Đơn chưa có SĐT (J&T cần 4 số cuối)"};
+  const result = new Promise(resolve => { jtWait = {tabId, resolve, code: item.code, captcha: false, captchaSince: 0}; });
+  const url = `https://jtexpress.vn/vi/tracking?type=track&billcode=${encodeURIComponent(item.code)}&cellphone=${item.phone4}`;
+  await chrome.tabs.update(tabId, {url});
+  let end = Date.now() + JT_LOAD_MS, shown = false, out = null;
+  result.then(r => { out = r; });
+  while (!out && !running.stop && Date.now() < end) {
+    await sleep(500);
+    const w = jtWait;
+    if (!shown && w && w.captcha && Date.now() - w.captchaSince > JT_CAPTCHA_SHOW_MS) {
+      shown = true;  // J&T cần bấm ô xác minh → đưa tab J&T lên cho người dùng bấm, chờ tối đa 2 phút
+      end = Date.now() + CAPTCHA_WAIT_MS;
+      await send({qld: "jt-captcha", ...item});
+      const tab = await chrome.tabs.update(tabId, {active: true});
+      await chrome.windows.update(tab.windowId, {focused: true}).catch(() => {});
+    }
+  }
+  jtWait = null;
+  if (shown) chrome.tabs.update(webTab, {active: true}).catch(() => {});
+  if (out) return out;
+  if (shown && !running.stop) { running.stop = running.reason = "captcha"; }
+  return {ok: false, error: shown ? "Chưa qua bước xác minh của J&T" : running.stop ? "Đã dừng" : "Trang J&T không hiện hành trình"};
+}
+
+async function runJt(items, webTab) {
+  running = {stop: false};
+  const send = msg => chrome.tabs.sendMessage(webTab, msg).catch(() => { running.stop = true; });
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({url: "about:blank", active: false});
+    for (let i = 0; i < items.length && !running.stop; i++) {
+      let result;
+      try { result = await jtOne(tab.id, items[i], webTab, send); }
+      catch (e) { result = {ok: false, error: e.message}; }
+      await send({qld: "jt-progress", i: i + 1, n: items.length, ...items[i], result});
+      if (i + 1 < items.length && !running.stop) await sleep(JT_GAP_MS[0] + Math.random() * (JT_GAP_MS[1] - JT_GAP_MS[0]));
+    }
+  } finally {
+    jtWait = null;
+    if (tab) chrome.tabs.remove(tab.id).catch(() => {});
+    await send({qld: "jt-done", stopped: !!running.stop, reason: running.reason || null});
     running = null;
   }
 }

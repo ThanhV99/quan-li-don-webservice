@@ -678,7 +678,11 @@ def order_out(r, times: dict | None = ...) -> dict:
     d["trackable"] = tracking.is_supported(r["ma_don"], r["don_vi_vc"]) or bool(tracking.web_url(r["ma_don"], r["don_vi_vc"]))
     # GHN bắt captcha (11/2026) → không tra API được, tra qua tiện ích Chrome (nút 🧩 trên web)
     d["ghn"] = bool(r["ma_don"]) and tracking.is_ghn(r["ma_don"], r["don_vi_vc"])
-    d["api_track"] = bool(r["ma_don"]) and tracking.is_supported(r["ma_don"], r["don_vi_vc"]) and not d["ghn"]
+    # J&T bắt kiểm tra Cloudflare (12/2026) → cũng tra qua tiện ích Chrome (nút 🧩), không tính vào nút tra API
+    d["jt"] = bool(r["ma_don"]) and tracking.is_jt(r["ma_don"], r["don_vi_vc"])
+    d["api_track"] = bool(r["ma_don"]) and tracking.is_supported(r["ma_don"], r["don_vi_vc"]) and not d["ghn"] and not d["jt"]
+    # J&T bắt kiểm tra Cloudflare (12/2026): nút mở trang J&T đã điền sẵn mã + 4 số cuối SĐT
+    d["jt_url"] = tracking.site_url(r["ma_don"], r["don_vi_vc"], r["sdt"]) if r["ma_don"] and tracking.is_jt(r["ma_don"], r["don_vi_vc"]) else ""
     # hành trình đã kết thúc (bảng track_logs) → hiện trạng thái cuối; cờ sắp giao / về kho cuối chỉ đúng khi đơn còn
     # Đã đặt (bot chỉ tra đơn Đã đặt, chuyển trạng thái rồi thì cờ không được cập nhật nữa)
     log = db.get_track_log(tracking.log_key(r["ma_don"])) if r["ma_don"] else None
@@ -1382,10 +1386,11 @@ async def track(rec_id: int, saved: int = 0):
             res.saved_at = row["updated_at"] or ""
         else:
             res = tracking.TrackResult(r["don_vi_vc"] or "", r["ma_don"], False, error="Chưa có hành trình lưu")
-        res.web_url = res.web_url or tracking.site_url(r["ma_don"], r["don_vi_vc"])
+        res.web_url = res.web_url or tracking.site_url(r["ma_don"], r["don_vi_vc"], r["sdt"])
         ghn = tracking.is_ghn(r["ma_don"], r["don_vi_vc"])
-        return {**_track_out(res), "final": bool(row and row["final"]), "from_db": True, "ghn": ghn,
-                "api_track": tracking.is_supported(r["ma_don"], r["don_vi_vc"]) and not ghn,
+        jt = tracking.is_jt(r["ma_don"], r["don_vi_vc"])
+        return {**_track_out(res), "final": bool(row and row["final"]), "from_db": True, "ghn": ghn, "jt": jt,
+                "api_track": tracking.is_supported(r["ma_don"], r["don_vi_vc"]) and not ghn and not jt,
                 "cooldown": round(cooldown)}
     try:
         res = await tracking.track_saved(r["ma_don"], r["don_vi_vc"], r["sdt"])
@@ -1418,6 +1423,30 @@ async def ghn_data(rec_id: int, request: Request):
     res = tracking.parse_ghn(r["ma_don"], data)
     if not res.events:
         raise HTTPException(400, "Hành trình trống")
+    tracking.save_result(res, r["ma_don"])
+    tracking.relevel_order(r, res)
+    return _track_out(res)
+
+
+@app.post("/api/orders/{rec_id}/jt-data")
+async def jt_data(rec_id: int, request: Request):
+    """Hành trình J&T do tiện ích Chrome đọc trên jtexpress.vn (J&T bắt kiểm tra Cloudflare, người dùng tự qua trong
+    Chrome; tiện ích gửi phần hành trình đang hiển thị) → lưu track_logs + cập nhật cờ sắp giao như lần tra API."""
+    r = db.get("orders", rec_id)
+    if not r or not r["ma_don"]:
+        raise HTTPException(404, "Đơn chưa có mã vận đơn")
+    if not tracking.is_jt(r["ma_don"], r["don_vi_vc"]):
+        raise HTTPException(400, "Đơn này không phải J&T")
+    body = await request.json()
+    page = body.get("html") if isinstance(body, dict) else None
+    code = str(body.get("code") or "").strip() if isinstance(body, dict) else ""
+    if not isinstance(page, str) or not page.strip() or len(page) > 2_000_000:
+        raise HTTPException(400, "Thiếu dữ liệu hành trình")
+    if code and tracking.log_key(code) != tracking.log_key(r["ma_don"]):
+        raise HTTPException(400, f"Hành trình của mã {code}, không phải {r['ma_don']}")
+    res = tracking.parse_jt(r["ma_don"], page)
+    if not res.ok:
+        raise HTTPException(400, res.error or "Hành trình trống")
     tracking.save_result(res, r["ma_don"])
     tracking.relevel_order(r, res)
     return _track_out(res)

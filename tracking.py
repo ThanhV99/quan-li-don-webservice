@@ -15,7 +15,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -30,6 +30,9 @@ BEST_WEB_URL = "https://www.best-inc.vn/track?bills={code}"
 GHN_WEB_URL = "https://donhang.ghn.vn/?order_code={code}"
 GHN_URL = "https://fe-online-gateway.ghn.vn/order-tracking/public-api/client/tracking-logs"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
+JT_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/131.0.0.0 Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "vi-VN,vi;q=0.9"}
 
 # milestone_code của SPX → tên tiếng Việt (mã khác thì dùng milestone_name gốc)
 SPX_MILESTONES = {1: "Chuẩn bị hàng", 5: "Đang vận chuyển", 6: "Đang giao hàng", 8: "Đã giao hàng"}
@@ -90,12 +93,18 @@ def web_url(tracking_no: str | None, carrier: str | None = None) -> str:
     return ""
 
 
-def site_url(tracking_no: str | None, carrier: str | None = None) -> str:
-    """Link trang tra cứu của hãng để người dùng tự xem (BEST, GHN); "" = không có."""
+def site_url(tracking_no: str | None, carrier: str | None = None, phone: str | None = None) -> str:
+    """Link trang tra cứu của hãng để người dùng tự xem (BEST, GHN, J&T); "" = không có.
+    J&T: link đã điền sẵn mã + 4 số cuối SĐT (trang J&T tự hiện hành trình sau bước kiểm tra Cloudflare)."""
     if url := web_url(tracking_no, carrier):
         return url
     if is_ghn(tracking_no, carrier):
         return GHN_WEB_URL.format(code=quote(tracking_no.strip().upper()))
+    if is_jt(tracking_no, carrier):
+        q = {"type": "track", "billcode": tracking_no.strip()}
+        if last4 := phone_last4(phone):
+            q["cellphone"] = last4
+        return f"{JT_URL}?{urlencode(q)}"
     return ""
 
 
@@ -201,20 +210,36 @@ async def track_jt(tracking_no: str, phone: str | None) -> TrackResult:
         res.error = ("J&T cần 4 số cuối SĐT người nhận/người gửi. Thêm SĐT cho đơn, "
                      "hoặc tra: /tracuu <mã> <4 số cuối SĐT>")
         return res
+    params = {"type": "track", "billcode": code, "cellphone": last4}
     try:
-        resp = await net.request("GET", JT_URL, timeout=20, headers=HEADERS, follow_redirects=True,
-                                 params={"type": "track", "billcode": code, "cellphone": last4})
+        # J&T trả 403 cho User-Agent ngắn "Mozilla/5.0" (12/2026) → gửi UA đầy đủ của trình duyệt
+        resp = await net.request("GET", JT_URL, timeout=20, headers=JT_HEADERS, follow_redirects=True, params=params)
         page = resp.text
     except httpx.HTTPError as e:
         res.error = f"Không gọi được J&T: {e.__class__.__name__}"
         return res
 
     chunks = JT_ITEM_RE.split(page)[1:]
+    if not chunks and (resp.status_code == 403 or "data-guard" in page or "data-sitekey" in page):
+        # 12/2026: J&T bắt kiểm tra Cloudflare Turnstile trước khi hiện hành trình → server không tự tra được
+        # (không vượt captcha): báo rõ + link mở trang J&T đã điền sẵn mã và 4 số cuối để tra tay
+        res.web_url = f"{JT_URL}?{urlencode(params)}"
+        res.error = ("J&T chặn tra tự động (403)" if resp.status_code == 403 else
+                     "J&T bắt xác minh \"không phải robot\" (Cloudflare) trước khi hiện hành trình") + \
+            " – web không tự tra được, bấm \"Mở trang tra cứu\" để xem trên trang J&T."
+        return res
     if not chunks:
         res.error = ("Không tìm thấy vận đơn trên J&T (kiểm tra mã và 4 số cuối SĐT "
                      f"…{last4}).")
         return res
-    for chunk in chunks:
+    return parse_jt(code, page)
+
+
+def parse_jt(code: str, page: str) -> TrackResult:
+    """Hành trình J&T từ HTML trang tra cứu (server tự tải, hoặc tiện ích Chrome gửi phần đang hiển thị
+    sau khi người dùng qua bước xác minh của J&T). Không có mốc nào → ok=False."""
+    res = TrackResult("J&T", code.strip(), ok=False)
+    for chunk in JT_ITEM_RE.split(page)[1:]:
         t, d, m = JT_TIME_RE.search(chunk), JT_DATE_RE.search(chunk), JT_TEXT_RE.search(chunk)
         if not (t and d and m):
             continue
@@ -226,8 +251,10 @@ async def track_jt(tracking_no: str, phone: str | None) -> TrackResult:
             location=html.unescape(loc[1]).strip() if loc else "",
         ))
     res.events.sort(key=lambda e: e.time, reverse=True)
-    if res.events:
-        res.milestone = _jt_milestone(res.events[0].description)
+    if not res.events:
+        res.error = "Không đọc được hành trình J&T"
+        return res
+    res.milestone = _jt_milestone(res.events[0].description)
     res.ok = True
     return res
 

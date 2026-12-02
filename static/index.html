@@ -1312,6 +1312,7 @@ const TRACK_GAP_MS = [3000, 5000];
 const trackTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.api_track && !o.vc_final);
 // GHN bắt captcha nên không tra qua máy chủ được → tra trong Chrome bằng tiện ích (bạn tự giải captcha GHN)
 const ghnTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.ghn && !o.vc_final);
+const jtTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.jt && !o.vc_final);
 // chú thích màu thẻ đơn Đã đặt + số đơn mỗi loại (đơn đang hiện)
 // hãng vận chuyển đã báo giao xong (hành trình lưu kết thúc = đã giao) mà đơn vẫn ⏳ Đã đặt → cần bấm 📦 Đã nhận hàng
 const arrived = o => o.trang_thai === "Đã đặt" && o.vc_delivered;
@@ -1333,46 +1334,73 @@ function renderTrackAll() {
   if (!box) return;
   const run = state.trackRun;
   if (run) { box.innerHTML = `<button class="btn" onclick="state.trackRun.stop=true;this.disabled=true">⏹ Dừng · đang tra ${run.i}/${run.n}${run.err ? ` · ${run.err} lỗi` : ""}</button>`; return; }
-  const n = trackTargets().length, g = state.ghnRun, ng = ghnTargets().length;
+  const n = trackTargets().length, g = state.extRun;
   box.innerHTML = (n ? `<button class="btn" onclick="trackAll()" title="Tra lần lượt, nghỉ vài giây giữa các đơn">🚚 Tra hành trình ${n} đơn đã đặt</button>` : "")
-    + (g ? ` <button class="btn" onclick="window.postMessage({qld:'stop'},location.origin);this.disabled=true">⏹ Dừng tra GHN · ${g.i}/${g.n}${g.err ? ` · ${g.err} lỗi` : ""}${g.waiting ? " · ⏸ chờ bạn giải captcha trong tab GHN" : ""}</button>`
-      : ng ? ` <button class="btn" onclick="ghnTrack()" title="GHN bắt captcha: mở trang GHN trong Chrome của bạn (tiện ích), bạn tự bấm xác minh khi GHN hỏi">🧩 Tra ${ng} đơn GHN qua Chrome</button>` : "");
+    + (g ? ` <button class="btn" onclick="window.postMessage({qld:'stop'},location.origin);this.disabled=true">⏹ Dừng tra ${g.name} · ${g.i}/${g.n}${g.err ? ` · ${g.err} lỗi` : ""}${g.waiting ? ` · ⏸ chờ bạn xác minh trong tab ${g.name}` : ""}</button>`
+      : Object.entries(EXT_TRACK).map(([kind, k]) => {
+          const c = k.targets().length;
+          return c ? ` <button class="btn" onclick="extTrack('${kind}')" title="${k.name} bắt xác minh (Cloudflare): mở trang ${k.name} trong Chrome của bạn (tiện ích), bạn tự bấm xác minh khi được hỏi, hành trình tự lưu về web">🧩 Tra ${c} đơn ${k.name} qua Chrome</button>` : "";
+        }).join(""));
 }
-// items: không truyền = mọi đơn GHN Đã đặt đang hiện (chưa kết thúc); [order] = 1 đơn (nút trong chi tiết đơn)
-function ghnTrack(list) {
+// GHN / J&T chặn máy chủ (Cloudflare) → tiện ích Chrome mở trang hãng, người dùng tự qua bước xác minh, hành trình
+// trang hiện ra được gửi về /api/orders/<id>/<kind>-data
+const EXT_TRACK = {
+  ghn: {name: "GHN", targets: () => ghnTargets(), body: r => ({data: r.data})},
+  jt: {name: "J&T", targets: () => jtTargets(), body: (r, m) => ({html: r.html, code: m.code})},
+};
+// list: không truyền = mọi đơn Đã đặt của hãng đang hiện (chưa kết thúc); [order] = 1 đơn (nút trên thẻ / chi tiết đơn)
+function extTrack(kind, list) {
+  const k = EXT_TRACK[kind];
   if (!extReady()) return;
-  if (state.ghnRun || (state.check && !state.check.finished)) return toast("Tiện ích đang chạy, chờ xong lượt này", true);
-  list = (list || ghnTargets()).sort((a, b) => a.id - b.id);
-  if (!list.length) return toast("Không có đơn GHN nào cần tra", true);
+  if (state.extRun || (state.check && !state.check.finished)) return toast("Tiện ích đang chạy, chờ xong lượt này", true);
+  list = (list || k.targets()).sort((a, b) => a.id - b.id);
+  if (!list.length) return toast(`Không có đơn ${k.name} nào cần tra`, true);
   const items = list.map(o => ({id: o.id, code: (o.ma_don || "").replace(/\s/g, "").toUpperCase(),
                                 phone4: (o.sdt || "").replace(/\D/g, "").slice(-4)}));
-  state.ghnRun = {n: items.length, i: 0, ok: 0, err: 0, waiting: null, single: list.length === 1 ? list[0].id : null};
-  window.postMessage({qld: "ghn", items}, location.origin);
-  toast(`🧩 Đang tra ${items.length} đơn GHN trong Chrome – GHN hỏi xác minh thì bấm ô xác minh trong tab GHN`);
+  state.extRun = {kind, name: k.name, n: items.length, i: 0, ok: 0, err: 0, waiting: null, last: "",
+                  single: list.length === 1 ? list[0].id : null};
+  window.postMessage({qld: kind, items}, location.origin);
+  toast(`🧩 Đang tra ${items.length} đơn ${k.name} trong Chrome – ${k.name} hỏi xác minh thì bấm ô xác minh trong tab vừa mở`);
   renderTrackAll();
 }
+const ghnTrack = list => extTrack("ghn", list);
+// nút 🔎 Tra trên J&T: có tiện ích bản mới → tra + lưu luôn; chưa có → mở trang J&T như link thường
+function jtOpen(ev, id) {
+  ev.stopPropagation();
+  if (document.documentElement.dataset.qldExt !== EXT_VERSION || !state.orders?.[id]) return;
+  ev.preventDefault();
+  extTrack("jt", [state.orders[id]]);
+}
 window.addEventListener("message", async e => {
-  const g = state.ghnRun, m = e.data;
-  if (e.source !== window || !m || !g || !["ghn-captcha", "ghn-progress", "ghn-done", "error"].includes(m.qld)) return;
-  if (m.qld === "ghn-captcha") {
+  const g = state.extRun, m = e.data;
+  if (e.source !== window || !m || !g || typeof m.qld !== "string") return;
+  const step = m.qld === "error" ? "error" : m.qld.startsWith(g.kind + "-") ? m.qld.slice(g.kind.length + 1) : "";
+  if (!["captcha", "progress", "done", "error"].includes(step)) return;
+  if (step === "captcha") {
     g.waiting = m.id;
-    toast(`⏸ GHN hỏi xác minh đơn #${m.id}: bấm ô xác minh trong tab GHN vừa mở (chờ tối đa 2 phút)`);
-  } else if (m.qld === "ghn-progress") {
+    toast(`⏸ ${g.name} hỏi xác minh đơn #${m.id}: bấm ô xác minh trong tab ${g.name} vừa mở (chờ tối đa 2 phút)`);
+  } else if (step === "progress") {
     g.waiting = null; g.i = m.i;
     let ok = false;
     if (m.result?.ok) {
-      try { const r = await fetch(`/api/orders/${m.id}/ghn-data`, {method: "POST", headers: {"Content-Type": "application/json"},
-                                   body: JSON.stringify({data: m.result.data})}); ok = r.ok; } catch {}
-    }
+      try {
+        const r = await fetch(`/api/orders/${m.id}/${g.kind}-data`, {method: "POST", headers: {"Content-Type": "application/json"},
+                              body: JSON.stringify(EXT_TRACK[g.kind].body(m.result, m))});
+        ok = r.ok;
+        if (!ok) g.last = (await r.json().catch(() => ({}))).detail || `Lỗi ${r.status}`;
+      } catch { g.last = "Không gửi được về web"; }
+    } else g.last = m.result?.error || "";
     ok ? g.ok++ : g.err++;
     if (g.single && $("#extra")) trackOrder(m.id, true);
-  } else if (m.qld === "ghn-done") {
-    state.ghnRun = null;
-    toast(m.reason === "captcha" ? "⚠️ Dừng tra GHN vì captcha chưa được giải"
-      : `🧩 Tra GHN xong ${g.ok}/${g.n} đơn${g.err ? ` · ${g.err} lỗi` : ""}${m.stopped ? " (đã dừng)" : ""}`, g.err > 0 || m.reason === "captcha");
-    if (state.tab === "orders" && !g.single) loadOrders();
-  } else if (m.qld === "error") {
-    if (!g.i) state.ghnRun = null;
+  } else if (step === "done") {
+    state.extRun = null;
+    toast(m.reason === "captcha" ? `⚠️ Dừng tra ${g.name} vì chưa qua bước xác minh`
+      : g.single ? (g.ok ? `🧩 Đã lưu hành trình ${g.name} đơn #${g.single}` : `⚠️ ${g.name} #${g.single}: ${g.last || "không lấy được hành trình"}`)
+      : `🧩 Tra ${g.name} xong ${g.ok}/${g.n} đơn${g.err ? ` · ${g.err} lỗi (lỗi cuối: ${g.last})` : ""}${m.stopped ? " (đã dừng)" : ""}`,
+      g.err > 0 || m.reason === "captcha");
+    if (state.tab === "orders") loadOrders();
+  } else if (step === "error") {
+    if (!g.i) state.extRun = null;
   }
   renderTrackAll();
 });
@@ -1447,7 +1475,7 @@ function orderCard(o) {
       <div>Shop thu<b>${o.gia_thu ? short(o.gia_thu) : "–"}${o.bonus_thu ? `<small class="pos" title="Bonus thu"> +${short(o.bonus_thu)}</small>` : ""}</b></div>
       <div class="lai">Lãi<b class="${o.margin == null ? "" : o.margin >= 0 ? "pos" : "neg"}">${o.margin == null ? "–" : short(o.margin)}</b></div>
     </div>
-    ${o.ma_don ? `<div class="track"><span>${vcTag(o.don_vi_vc)} <code class="vc-code" title="Xem hành trình đã lưu (không tra lại hãng)" onclick="event.stopPropagation();savedTrack(${o.id})">${esc(o.ma_don)}</code></span>${o.vc_final ? `<span class="badge ${o.vc_delivered ? "b-done" : "b-cancel"}">${o.vc_delivered ? "✅" : "↩️"} ${esc(o.vc_final)}</span>`
+    ${o.ma_don ? `<div class="track"><span>${vcTag(o.don_vi_vc)} <code class="vc-code" title="Xem hành trình đã lưu (không tra lại hãng)" onclick="event.stopPropagation();savedTrack(${o.id})">${esc(o.ma_don)}</code>${o.jt_url ? ` <a class="btn sm jt-open" target="_blank" rel="noopener" href="${esc(o.jt_url)}" onclick="jtOpen(event,${o.id})" title="Mở trang J&T đã điền sẵn mã + 4 số cuối SĐT (có tiện ích Chrome: hành trình tự lưu về web)">🔎 Tra trên J&T ↗</a>` : ""}</span>${o.vc_final ? `<span class="badge ${o.vc_delivered ? "b-done" : "b-cancel"}">${o.vc_delivered ? "✅" : "↩️"} ${esc(o.vc_final)}</span>`
       : o.vc_status ? `<span class="badge b-paid">🚚 ${esc(o.vc_status)}</span>` : ""}${o.vc_final ? "" : o.vc_near == 1 ? (o.vc_giao ? '<span class="badge near fire">🔥 🏍 Đang giao</span>' : '<span class="badge b-ordered">📮 Sắp giao</span>') : o.vc_near == 2 ? '<span class="badge b-muted">về kho cuối</span>' : o.vc_near == 3 ? '<span class="badge b-muted">sắp tới bưu cục giao</span>' : ""}${o.vc_checked
       ? `<span class="muted checked" title="Lần tra hành trình gần nhất">🕒 tra ${esc(dt(o.vc_checked))}</span>` : ""}</div>${o.vc_courier
       ? `<div class="courier" title="Nhân viên giao · ${esc(o.vc_courier.post)} · nhận đi giao ${esc(o.vc_courier.time)}">🧑‍✈️ <b>${esc(o.vc_courier.name)}</b>${o.vc_courier.phone
@@ -1651,7 +1679,7 @@ async function orderDetail(id) {
       ${row("Bonus thu", o.bonus_thu ? `+${money(o.bonus_thu)}` + (o.gia_thu ? ` <span class="meta">→ tổng thu ${money(o.thu)}</span>` : "") : "")}
       ${row("Lãi", o.margin == null ? "" : `<b class="${o.margin >= 0 ? "pos" : "neg"}">${money(o.margin)}</b>`)}
       ${row("SĐT", esc(o.sdt))}${row("Địa chỉ", esc(o.dia_chi))}
-      ${row("Vận chuyển", o.don_vi_vc || o.ma_don ? [o.don_vi_vc ? vcTag(o.don_vi_vc) : "", o.ma_don ? `<code class="vc-code" title="Xem hành trình đã lưu (không tra lại hãng)" onclick="trackOrder(${id},true)">${esc(o.ma_don)}</code>` : ""].filter(Boolean).join(" ") : "")}
+      ${row("Vận chuyển", o.don_vi_vc || o.ma_don ? [o.don_vi_vc ? vcTag(o.don_vi_vc) : "", o.ma_don ? `<code class="vc-code" title="Xem hành trình đã lưu (không tra lại hãng)" onclick="trackOrder(${id},true)">${esc(o.ma_don)}</code>${o.jt_url ? ` <a class="btn sm jt-open" target="_blank" rel="noopener" href="${esc(o.jt_url)}" onclick="jtOpen(event,${o.id})" title="Mở trang J&T đã điền sẵn mã + 4 số cuối SĐT (có tiện ích Chrome: hành trình tự lưu về web)">🔎 Tra trên J&T ↗</a>` : ""}` : ""].filter(Boolean).join(" ") : "")}
     </table>
     ${statusTimeline(o)}
     <div id="extra"></div>
@@ -1753,7 +1781,7 @@ async function trackOrder(id, saved = false) {
   catch { $("#extra").innerHTML = ""; return; }
   const again = r.cooldown && !r.ghn ? "" : r.from_db && r.api_track && !r.final
     ? ` <button class="btn sm" onclick="trackOrder(${id})">🔄 Tra lại từ hãng</button>`
-    : r.ghn && !r.final && state.orders?.[id] ? ` <button class="btn sm" onclick="ghnTrack([state.orders[${id}]])" title="GHN bắt captcha: tra trong Chrome bằng tiện ích">🧩 Tra lại qua Chrome</button>` : "";
+    : (r.ghn || r.jt) && !r.final && state.orders?.[id] ? ` <button class="btn sm" onclick="extTrack('${r.jt ? "jt" : "ghn"}',[state.orders[${id}]])" title="${r.jt ? "J&T" : "GHN"} bắt xác minh: tra trong Chrome bằng tiện ích, hành trình tự lưu về web">🧩 Tra lại qua Chrome</button>` : "";
   const note = r.cooldown ? `⏱ Vừa tra từ hãng – đang xem bản lưu lúc ${dtFull(r.saved_at)}, tra lại được sau ${Math.ceil(r.cooldown / 60)} phút`
     : r.stale ? `⚠️ Tra lại lỗi – đang xem bản lưu lúc ${dtFull(r.saved_at)}, có thể đã cũ`
     : !r.from_db ? (r.saved_at ? `💾 Hành trình đã kết thúc · bản lưu lúc ${dtFull(r.saved_at)} (không tra lại hãng)` : "")
@@ -2075,11 +2103,11 @@ function stockDetail(id, i) {
     <div class="foot"><button class="btn" onclick="stockModal()">📋 Mọi link</button><button class="btn" onclick="recheckLink(${id},${i})">🔁 Kiểm tra lại</button>
       <button class="btn bad" onclick="removeLink(${id},${i})">🗑 Xóa link</button><button class="btn" onclick="closeModal()">Đóng</button></div>`);
 }
-const EXT_VERSION = "1.2";  // = static/extension/manifest.json, bản cũ thì nhắc cài lại
+const EXT_VERSION = "1.3";  // = static/extension/manifest.json, bản cũ thì nhắc cài lại
 function extGuide(old) {
   openModal(`${modalHead(old ? "📦 Cập nhật tiện ích kiểm tra còn hàng" : "📦 Cài tiện ích kiểm tra còn hàng")}
-    <div class="meta" style="display:block;line-height:1.6">${old ? `Tiện ích đang dùng bản ${esc(old)}, bản mới ${EXT_VERSION} tra được hành trình GHN (🧩) ngoài kiểm tra còn hàng TikTok.
-      Tải bản mới, giải nén đè lên thư mục cũ rồi bấm ⟳ (Tải lại) ở tiện ích trong <b>chrome://extensions</b>.<br>` : ""}TikTok và GHN chặn máy chủ (captcha), nên việc đọc tồn kho TikTok và tra hành trình GHN chạy trong Chrome trên máy tính của bạn (điện thoại không cài được tiện ích).
+    <div class="meta" style="display:block;line-height:1.6">${old ? `Tiện ích đang dùng bản ${esc(old)}, bản mới ${EXT_VERSION} tra được hành trình GHN và J&T (🧩) ngoài kiểm tra còn hàng TikTok.
+      Tải bản mới, giải nén đè lên thư mục cũ rồi bấm ⟳ (Tải lại) ở tiện ích trong <b>chrome://extensions</b>.<br>` : ""}TikTok, GHN và J&T chặn máy chủ (captcha), nên việc đọc tồn kho TikTok và tra hành trình GHN / J&T chạy trong Chrome trên máy tính của bạn (điện thoại không cài được tiện ích).
       <ol style="padding-left:20px;margin:8px 0">
         <li><a href="/api/tiktok-extension.zip">⬇️ Tải tiện ích</a> rồi giải nén.
           <span class="muted">Windows: chuột phải file <b>quan-li-don-tiktok.zip</b> → <b>Extract All… / Giải nén tất cả</b> → Extract
