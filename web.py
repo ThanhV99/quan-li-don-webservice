@@ -6,6 +6,7 @@ Chạy: uvicorn web:app --host 0.0.0.0 --port 8000 (docker compose: service "web
 import asyncio
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
@@ -1725,6 +1726,19 @@ def tiktok_extension(request: Request):
             z.writestr(f.name, data.replace("__WEB_MATCH__", match) if f.name == "manifest.json" else data)
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="quan-li-don-tiktok.zip"'})
+
+
+@app.post("/api/sales/text")
+async def sales_text(request: Request):
+    """Danh sách sale dạng chữ như lệnh /sale của bot (sale_text.compact_card), để chép gửi khách.
+    {"ids": [...]} = các món đang hiện trên trang (lọc nhóm / tìm / cả món hết sale), giữ thứ tự ưu tiên của list_sales.
+    Bỏ thẻ HTML của Telegram (in đậm) → chữ thường dán được vào Zalo / Facebook."""
+    body = await request.json()
+    ids = {int(i) for i in (body.get("ids") or []) if str(i).isdigit()}
+    rows = [r for r in db.list_sales(active_only=False) if r["id"] in ids]
+    show_status = any(not r["active"] for r in rows)
+    cards = [html.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in sale_text.compact_cards(rows, show_status=show_status)]
+    return {"cards": cards, "text": "\n\n".join(cards)}
 
 
 @app.post("/api/sales/all-active")

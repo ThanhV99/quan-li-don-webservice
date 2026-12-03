@@ -545,6 +545,11 @@ body:has(#pickbar:not(:empty)) #toasts { bottom: 200px; }
   .kpi .value { font-size: 24px; }
   .brand span { display: none; }
 }
+.sale-text-list { display: grid; gap: 8px; }
+.sale-text-card { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.sale-text-card pre { margin: 0; padding: 10px 46px 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 13.5px/1.5 inherit; font-family: inherit; }
+.sale-text-card .btn { position: absolute; top: 6px; right: 6px; }
 </style>
 </head>
 <body>
@@ -1973,6 +1978,7 @@ function viewSales() {
         Cả món hết sale</label>
       <button class="btn" onclick="setAllSales(1)">✅ Bật hết</button>
       <button class="btn" onclick="setAllSales(0)">⛔ Tắt hết</button>
+      <button class="btn primary" onclick="saleTextModal()" title="Danh sách chữ như lệnh /sale của bot, chép gửi khách">📝 Danh sách /sale</button>
       <button class="btn" onclick="checkStock()">📦 Kiểm tra còn hàng</button>
       <button class="btn" id="stock-list" onclick="stockModal()">📋 Kết quả kiểm tra</button>
       <button class="btn" onclick="shopList()" title="Shop nào xuất hóa đơn VAT">🏪 Sổ shop</button>
@@ -1994,6 +2000,7 @@ async function loadSales() {
     .map(([k, l, c]) => `<button class="${state.saleGroup === k ? "on" : ""}" onclick="state.saleGroup='${k}';save();loadSales()">${l}<span class="n">${c}</span></button>`).join("")}</div>
     <span class="muted">bot: /sale 1 · /nhomsale</span>` : "";
   if (state.saleGroup !== "") list = list.filter(s => (s.nhom || 0) === +state.saleGroup);
+  state.saleShown = list.map(s => s.id);  // món đang hiện (nhóm / tìm / cả món hết sale) → 📝 Danh sách /sale
   const groups = new Map();
   for (const s of list) {
     const k = s.ten_sp.toLowerCase().replace(/\s+/g, " ").trim();
@@ -2007,6 +2014,24 @@ async function loadSales() {
     </div>`).join("") || `<div class="empty">Không có món sale nào${state.saleAll ? "" : " đang chạy"}</div>`;
   const bad = stockItems(true).length, btn = $("#stock-list");
   if (btn) btn.textContent = `📋 Kết quả kiểm tra${bad ? ` · ⚠️ ${bad} lỗi` : ""}`;
+}
+// 📝 Danh sách /sale: chữ giống lệnh /sale của bot cho các món đang hiện trên trang, chép gửi khách
+async function saleTextModal() {
+  const ids = state.saleShown || [];
+  if (!ids.length) return toast("Không có món sale nào đang hiện", true);
+  const d = await post("/sales/text", {ids});
+  state.saleText = d;
+  const filt = [state.saleGroup !== "" ? (+state.saleGroup ? `nhóm ${state.saleGroup}` : "chưa chia nhóm") : "",
+                state.saleQ ? `tìm “${state.saleQ}”` : "", state.saleAll ? "gồm món hết sale" : ""].filter(Boolean).join(" · ");
+  openModal(`${modalHead(`📝 Danh sách /sale · ${d.cards.length} sản phẩm`)}
+    <div class="meta" style="margin:-4px 0 10px">Giống lệnh /sale trên bot${filt ? ` · đang lọc: ${esc(filt)}` : " · mọi món đang sale"} – đổi bộ lọc ngoài trang để lấy danh sách khác.</div>
+    <div class="foot" style="margin:0 0 10px;justify-content:flex-start">
+      <button class="btn primary" onclick="copyText(state.saleText.text)">📋 Chép tất cả</button></div>
+    <div class="sale-text-list">${d.cards.map((c, i) => `<div class="sale-text-card">
+      <button class="btn sm" onclick="copyText(state.saleText.cards[${i}])" title="Chép riêng sản phẩm này">📋</button>
+      <pre>${esc(c)}</pre></div>`).join("")}</div>
+    <div class="foot"><button class="btn" onclick="closeModal()">Đóng</button>
+      <button class="btn primary" onclick="copyText(state.saleText.text)">📋 Chép tất cả</button></div>`);
 }
 // 1 shop của 1 món sale (dùng ở tab Săn sale và Sản phẩm). price = giá thu gợi ý của sản phẩm → lãi ước tính / cái
 // thứ tự ưu tiên món sale: 1, 2, 3… lên đầu; 0 = chưa xếp → sau cùng
