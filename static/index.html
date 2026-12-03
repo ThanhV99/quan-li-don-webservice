@@ -5,28 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Quản lí đơn</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
 <style>
-/* màu nhấn = tím mực dấu mộc; 5 màu trạng thái giữ riêng (vàng Đã đặt, xanh ngọc Đã nhận, xanh Thanh toán, lục Hoàn thành, đỏ Hủy) */
+/* style "giấy kem + chữ mono": nền kem, mực nâu đen, viền rõ, bóng đổ cứng không nhòe (nút như miếng giấy dán nổi);
+   màu nhấn = đỏ gạch; 5 màu trạng thái giữ riêng (vàng Đã đặt, xanh ngọc Đã nhận, xanh Thanh toán, lục Hoàn thành, đỏ Hủy) */
 :root {
-  --bg: #eceee9; --card: #fff; --text: #1a1f2b; --muted: #656c7a; --line: #dcdfd8;
-  --accent: #5b3cc4; --accent-soft: #ece7fa; --on-accent: #fff; --ok: #1e8e4e; --ok-soft: #e1f3e8;
-  --warn: #b26a00; --warn-soft: #fbf0d9; --bad: #c8323f; --bad-soft: #fbe5e7;
-  --blue: #1f6fd1; --blue-soft: #e2eefc; --shadow: 0 1px 0 rgba(26,31,43,.04); --gray-card: #e2e4df;
-  --teal: #0b7f7a; --teal-soft: #dcf1ef;
+  --bg: #f4ebe0; --card: #fbf7f1; --text: #1d1b18; --muted: #6f6658; --line: #ddd3c5; --line-strong: #b9ab97;
+  --accent: #a8481c; --accent-soft: #fbe1c8; --on-accent: #fff; --ok: #2f7d3a; --ok-soft: #e1edd2;
+  --warn: #9a5a00; --warn-soft: #f8e6c4; --bad: #b8322a; --bad-soft: #f7dcd6;
+  --blue: #1f63a0; --blue-soft: #dde8f2; --shadow: 2px 2px 0 var(--line); --gray-card: #e9dfd2;
+  --teal: #1d7066; --teal-soft: #d6ece7;
+  --pop: #ffcd8f; --pop-ink: #321c10; --pop-edge: #8c4c23;
+  --go: #cfe3ad; --go-ink: #1f3b1c; --go-edge: #3b5a2a;
   --radius: 12px;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #15171c; --card: #1f2229; --text: #e9eaee; --muted: #959baa; --line: #31353f;
-    --accent: #a993f5; --accent-soft: #2b2442; --on-accent: #17122b; --ok: #4fc78a; --ok-soft: #1a3227;
-    --warn: #f0b44a; --warn-soft: #382c16; --bad: #f2707f; --bad-soft: #3b1f25;
-    --blue: #6ea8ff; --blue-soft: #1c2a42; --shadow: none; --gray-card: #2b2e35;
-    --teal: #4cc9bf; --teal-soft: #163330;
+    --bg: #211e1a; --card: #28241f; --text: #efe6d6; --muted: #a3998b; --line: #3a342c; --line-strong: #5a5045;
+    --accent: #e08a5c; --accent-soft: #43301f; --on-accent: #1d1209; --ok: #7fc278; --ok-soft: #2b3622;
+    --warn: #e3b35c; --warn-soft: #3a2e18; --bad: #ec8a7e; --bad-soft: #3e2420;
+    --blue: #7fb3e6; --blue-soft: #1f2d3a; --shadow: 2px 2px 0 #0b0907; --gray-card: #2f2a24;
+    --teal: #6fd0c4; --teal-soft: #1b3330;
+    --pop: #e9a865; --pop-ink: #241306; --pop-edge: #050403;
+    --go: #5c7a3e; --go-ink: #f1f7e6; --go-edge: #050403;
   }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  font: 14px/1.5 var(--mono); }
 a { color: var(--accent); text-decoration: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kpi .value, .money-row b, .st-tile b, td.r, .pickbar .nums b, .order .id { font-variant-numeric: tabular-nums; }
@@ -550,6 +559,45 @@ body:has(#pickbar:not(:empty)) #toasts { bottom: 200px; }
 .sale-text-card pre { margin: 0; padding: 10px 46px 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
   font: 13.5px/1.5 inherit; font-family: inherit; }
 .sale-text-card .btn { position: absolute; top: 6px; right: 6px; }
+
+/* ===== lớp style "giấy kem + mono": nút nổi có bóng cứng, bấm xuống thì lún vào ===== */
+.track code { font-family: var(--mono); }
+.btn { border-color: var(--line-strong); background: color-mix(in srgb, var(--card) 75%, transparent); font-weight: 600;
+  box-shadow: 1.5px 1.5px 0 var(--line-strong); transition: transform .06s, box-shadow .06s, border-color .1s; }
+.btn:hover { border-color: var(--text); }
+.btn:active:not(:disabled) { transform: translate(1.5px, 1.5px); box-shadow: none; }
+.btn.primary { background: var(--pop); border-color: var(--pop-edge); color: var(--pop-ink); box-shadow: 1.5px 1.5px 0 var(--pop-edge); font-weight: 750; }
+.btn.primary:hover { filter: brightness(1.04); border-color: var(--pop-edge); }
+.btn.ok { background: var(--go); border-color: var(--go-edge); color: var(--go-ink); box-shadow: 1.5px 1.5px 0 var(--go-edge); font-weight: 750; }
+.btn.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--line-strong)); }
+.btn.primary, .btn.ok { --spin: var(--pop-ink); }
+.btn.ok { --spin: var(--go-ink); }
+.btn.xs { box-shadow: none; }
+.fab { box-shadow: 2px 3px 0 var(--pop-edge); }
+.seg { border-color: var(--line-strong); }
+.seg button.on { background: var(--pop); color: var(--pop-ink); box-shadow: inset 0 0 0 1px var(--pop-edge); font-weight: 700; }
+nav a.on { background: var(--pop); color: var(--pop-ink); box-shadow: inset 0 0 0 1px var(--pop-edge), 1.5px 1.5px 0 var(--pop-edge); }
+.brand, .login-stamp { color: var(--accent); }
+/* thẻ: viền rõ hơn + bóng cứng nhẹ */
+.card { border-color: var(--line-strong); }
+.card h3, .section-title, .modal h2 { letter-spacing: -.3px; }
+/* nhãn trạng thái: viên thuốc có viền cùng màu chữ */
+.badge, .chip { border: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
+.badge.near, .badge.near.fire { border-color: transparent; }
+.chip-btn { border-color: var(--line-strong); }
+.input, select.input, textarea.input { border-color: var(--line-strong); background: color-mix(in srgb, var(--card) 85%, var(--bg)); }
+.input:focus { border-color: var(--accent); box-shadow: 2px 2px 0 var(--accent-soft), 0 0 0 1px var(--accent); }
+.money-row { border: 1px dashed var(--line); }
+.order .money-row { border: 0; }
+/* lãi âm / dương trên hàng tiền: .money-row b (màu chữ thường) đè mất màu .pos/.neg */
+.money-row b.pos, .pickbar .nums b.pos { color: var(--ok); }
+.money-row b.neg, .pickbar .nums b.neg { color: var(--bad); }
+.modal { border: 1px solid var(--line-strong); box-shadow: 3px 4px 0 var(--line-strong); }
+.toast { border-color: var(--line-strong); box-shadow: inset 5px 0 0 var(--t, var(--accent)), 2px 3px 0 var(--line-strong); }
+.pl-card { border-color: var(--line-strong); box-shadow: 3px 4px 0 var(--line-strong); }
+.login-card { box-shadow: 3px 4px 0 var(--line-strong); }
+.kpi .value, .month-pick { letter-spacing: -1px; }
+th { text-transform: uppercase; letter-spacing: .4px; font-size: 11px; }
 </style>
 </head>
 <body>
