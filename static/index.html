@@ -2591,6 +2591,12 @@ function personMatches(p, q) {
 }
 // sửa hồ sơ người đặt từ tab khác (🤖 Bot alert mở hồ sơ gắn với người nhận) → vẽ lại đúng tab đang đứng
 const peopleChanged = () => state.tab === "alertbot" ? viewAlertBot() : viewPeople();
+const PEOPLE_SORTS = [["don", "↕ Nhiều đơn nhất"], ["da_nhan", "💰 Công đã nhận ↓"], ["chua_tra", "🛠 Công chưa trả ↓"],
+  ["ok", "✅ Thành công ↓"], ["wait", "⏳ Đang đặt ↓"], ["fail", "❌ Hủy ↓"], ["ten", "🔤 Tên A→Z"], ["moi", "🆕 Mới thêm"]];
+const PEOPLE_SORT_FN = {
+  da_nhan: (a, b) => (b.cong_da_nhan || 0) - (a.cong_da_nhan || 0), chua_tra: (a, b) => (b.cong_chua_tra || 0) - (a.cong_chua_tra || 0),
+  ok: (a, b) => b.ok - a.ok, wait: (a, b) => b.wait - a.wait, fail: (a, b) => b.fail - a.fail,
+  ten: (a, b) => a.ten.localeCompare(b.ten, "vi"), moi: (a, b) => b.id - a.id};
 async function viewPeople() {
   const all = await api("/people");
   state.people = Object.fromEntries(all.map(p => [p.id, p]));
@@ -2598,7 +2604,10 @@ async function viewPeople() {
   $("#view").innerHTML = `<div class="toolbar">
       <input class="input grow" id="peopleQ" placeholder="🔍 Tìm tên, SĐT, tên trên đơn, địa chỉ, Zalo, ghi chú…" value="${esc(state.peopleQ || "")}"
         oninput="clearTimeout(this._t);this._t=setTimeout(()=>{state.peopleQ=this.value;renderPeople()},200)">
+      <select class="input" id="peopleSort" style="width:auto" title="Sắp xếp" onchange="state.peopleSort=this.value;renderPeople()">
+        ${PEOPLE_SORTS.map(([k, l]) => `<option value="${k}" ${(state.peopleSort || "don") === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="seg" id="peopleSeg"></div></div>
+    <div class="money-row" id="peopleSum" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px"></div>
     <div class="grid cards" id="peopleGrid"></div>
     <button class="btn primary fab" onclick="personForm()">＋ Thêm người đặt</button>`;
   renderPeople();
@@ -2608,6 +2617,12 @@ function renderPeople() {
   const found = (state.peopleAll || []).filter(p => personMatches(p, q));
   const filt = state.peopleFilter || "all";
   const list = found.filter(p => filt === "all" || (filt === "hn" ? p.ha_noi === 1 : filt === "khac" ? p.ha_noi === 0 : p.ha_noi == null));
+  const sortFn = PEOPLE_SORT_FN[state.peopleSort];
+  if (sortFn) list.sort((a, b) => sortFn(a, b) || a.ten.localeCompare(b.ten, "vi"));  // "don" = thứ tự server (nhiều đơn nhất)
+  const sum = k => list.reduce((t, p) => t + (p[k] || 0), 0), daNhan = sum("cong_da_nhan"), chuaTra = sum("cong_chua_tra");
+  $("#peopleSum").innerHTML = `<div>👤 Người · ✅ đơn thành công<b>${list.length} · ${sum("ok")}</b></div>
+    <div>💰 Tổng công đã nhận<b class="${daNhan ? "pos" : ""}">${daNhan ? money(daNhan) : "–"}</b></div>
+    <div>🛠 Tổng công chưa trả<b class="${chuaTra ? "neg" : ""}">${chuaTra ? money(chuaTra) : "–"}</b></div>`;
   const segs = [["all", "Tất cả", found.length], ["hn", "📍 Hà Nội", found.filter(p => p.ha_noi === 1).length],
                 ["khac", "Nơi khác", found.filter(p => p.ha_noi === 0).length], ["unk", "Chưa rõ", found.filter(p => p.ha_noi == null).length]];
   $("#peopleSeg").innerHTML = segs.map(([k, l, n]) => `<button class="${filt === k ? "on" : ""}"
