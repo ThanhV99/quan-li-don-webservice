@@ -439,9 +439,8 @@ body[data-role="user"] :is([onclick^="removeRec"], [onclick^="removeShortLink"],
 .qr { max-width: 100%; border-radius: 12px; display: block; margin: 10px auto; }
 
 /* thông báo: xếp chồng dưới đáy, sọc trái theo loại (giống sọc thẻ đơn) – xanh = xong, đỏ = lỗi, tím = tin thường */
-#toasts { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1100; display: flex; flex-direction: column;
+#toasts { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 1100; display: flex; flex-direction: column;
   align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
-body:has(#pickbar:not(:empty)) #toasts { bottom: 200px; }
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; max-width: 520px; padding: 11px 10px 11px 14px;
   border-radius: 12px; background: var(--card); color: var(--text); border: 1px solid var(--line); font-weight: 500; font-size: 14.5px;
   box-shadow: inset 5px 0 0 var(--t, var(--accent)), 0 10px 30px rgba(10,12,20,.18); animation: toast-in .22s ease-out; }
@@ -451,8 +450,8 @@ body:has(#pickbar:not(:empty)) #toasts { bottom: 200px; }
 .toast .t-x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1.5; border-radius: 6px; }
 .toast .t-x:hover { color: var(--text); background: var(--bg); }
 .toast.out { animation: toast-out .18s ease-in forwards; }
-@keyframes toast-in { from { transform: translateY(12px); opacity: 0; } }
-@keyframes toast-out { to { transform: translateY(8px); opacity: 0; } }
+@keyframes toast-in { from { transform: translateY(-12px); opacity: 0; } }
+@keyframes toast-out { to { transform: translateY(-8px); opacity: 0; } }
 
 /* đang tải: vạch mực chạy trên cùng (mọi lệnh gọi máy chủ), nút đang chờ hiện vòng quay, tab mới hiện khung xám */
 #loadbar { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 1200; pointer-events: none; overflow: hidden;
@@ -688,9 +687,9 @@ function toast(msg, kind) {
     t.innerHTML = `<span class="t-msg"></span><button class="t-x" aria-label="Đóng thông báo">✕</button>`;
     t.querySelector(".t-msg").textContent = msg;
     t.querySelector(".t-x").onclick = () => hideToast(t);
-    box.appendChild(t);
+    box.prepend(t);
     const live = [...box.children].filter(el => !el.classList.contains("out"));
-    if (live.length > 3) hideToast(live[0]);
+    if (live.length > 3) hideToast(live[live.length - 1]);
   }
   t.className = "toast t-" + kind;
   clearTimeout(t._t); t._t = setTimeout(() => hideToast(t), kind === "err" ? 6000 : 3000);
@@ -1420,7 +1419,15 @@ const ghnTrack = list => extTrack("ghn", list);
 // nút 🔎 Tra trên J&T: có tiện ích bản mới → tra + lưu luôn; chưa có → mở trang J&T như link thường
 function jtOpen(ev, id) {
   ev.stopPropagation();
-  if (document.documentElement.dataset.qldExt !== EXT_VERSION || !state.orders?.[id]) return;
+  if (!state.orders?.[id]) return;
+  const ver = document.documentElement.dataset.qldExt;
+  if (ver !== EXT_VERSION) {
+    // vẫn mở trang J&T như link thường, nhưng báo rõ: không có tiện ích bản mới thì hành trình KHÔNG tự lưu về web
+    toast(ver ? `Tiện ích Chrome đang là bản ${ver}, cần bản ${EXT_VERSION} mới tự lưu hành trình J&T – chỉ mở trang J&T để xem`
+              : "Chrome này chưa có tiện ích quản lí đơn (hoặc web mở bằng địa chỉ khác lúc tải tiện ích) – chỉ mở trang J&T để xem, hành trình không tự lưu", true);
+    setTimeout(() => extGuide(ver), 300);
+    return;
+  }
   ev.preventDefault();
   extTrack("jt", [state.orders[id]]);
 }
