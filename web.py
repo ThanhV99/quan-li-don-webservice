@@ -1027,6 +1027,11 @@ def orders(status: str | None = None, q: str | None = None, tu: str | None = Non
     counts = {st: sum(r["trang_thai"] == st for r in rs) for st in db.STATUSES}
     rs = [r for r in rs if status_ok(r)]
     rs.sort(key=lambda r: -r["id"])
+    if status in db.STATUSES and status != db.STATUS_ORDERED:
+        # lọc 1 trạng thái → mới chuyển sang trạng thái đó lên trước (Đã nhận theo lúc nhận, Thanh toán theo lúc trả công,
+        # Hoàn thành theo lúc hoàn thành, Đã hủy theo lúc hủy); đơn đổi trước khi có nhật ký (không có mốc) xếp sau
+        # theo id. Đã đặt giữ thứ tự id = lúc đặt. (người dùng yêu cầu 12/2026)
+        rs.sort(key=lambda r: (times.get(r["id"]) or {}).get(status, ""), reverse=True)
     # tổng theo người đặt của mọi đơn khớp bộ lọc (không chỉ 300 đơn đang hiện), giá đặt nhiều lên đầu
     people: dict[str, dict] = {}
     for r in rs:
