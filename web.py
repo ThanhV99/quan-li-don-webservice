@@ -122,8 +122,9 @@ def _svc_info(mod: str) -> dict:
             "async": sorted(n for n, f in funcs.items() if inspect.iscoroutinefunction(f))}
 
 
-# đổi mỗi lần deploy (giờ sửa index.html + web.py): trang đang mở thấy khác → báo tải lại (JS APP_VERSION)
-APP_VERSION = str(int(max(STATIC.joinpath("index.html").stat().st_mtime, Path(__file__).stat().st_mtime)))
+# đổi mỗi lần deploy (băm nội dung index.html + web.py; Vercel đặt mọi file cùng một giờ sửa nên không dùng mtime được):
+# trang đang mở thấy khác → báo tải lại (JS APP_VERSION)
+APP_VERSION = hashlib.sha256(STATIC.joinpath("index.html").read_bytes() + Path(__file__).read_bytes()).hexdigest()[:12]
 
 db.SOURCE = "web"
 db.init_db()

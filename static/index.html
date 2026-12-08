@@ -993,6 +993,9 @@ async function viewHome() {
   const fc = fcRows.reduce((a, [, r]) => { for (const k in r) a[k] = (a[k] || 0) + r[k]; return a; }, {});
   const out = Object.values(s.outstanding).reduce((a, r) => { for (const k in r) a[k] = (a[k] || 0) + r[k]; return a; }, {});
   const real = s.forecast["Hoàn thành"] || {so_don: 0, chi: 0, thu: 0, lai: 0, thuong: 0, so_moc: 0, chi_co_gia: 0};
+  // chi dự kiến = giá đặt + công của đơn Đã đặt (sẽ phải trả; người dùng yêu cầu 12/2026)
+  const zero = {so_don: 0, gia_dat: 0, cong: 0};
+  const dd = s.forecast["Đã đặt"] || zero, ddAll = s.outstanding["Đã đặt"] || zero;
   const thuongNote = r => r.thuong ? ` − <b>${short(r.thuong)}</b> 🎁` : "";
   $("#view").innerHTML = `
     <div class="toolbar">
@@ -1034,6 +1037,12 @@ async function viewHome() {
 
     <div class="section-title">Dự kiến<small>đơn chưa bán: Đã đặt + Đã nhận + Thanh toán</small></div>
     <div class="grid kpis">
+      <div class="card kpi"><div class="label">💸 Chi dự kiến <span class="muted">· đơn Đã đặt</span></div>
+        <div class="value neg">${short(dd.gia_dat + dd.cong)}</div>
+        <div class="formula">= giá đặt + công của <b>${dd.so_don}</b> đơn ⏳ Đã đặt trong tháng<br>
+          = <b>${short(dd.gia_dat)}</b> + <b>${short(dd.cong)}</b>
+          ${ddAll.so_don !== dd.so_don ? `<br>mọi tháng: <b>${short(ddAll.gia_dat + ddAll.cong)}</b> · ${ddAll.so_don} đơn
+            (<b>${short(ddAll.gia_dat)}</b> + <b>${short(ddAll.cong)}</b>)` : ""}</div></div>
       <div class="card kpi"><div class="label">🔮 Thu dự kiến</div><div class="value">${short(fc.thu)}</div>
         <div class="formula">= tổng giá shop thu đã nhập của <b>${fc.so_don - fc.thieu_gia}/${fc.so_don}</b> đơn chưa bán
           ${fc.thieu_gia ? `<br><span class="neg">${fc.thieu_gia} đơn chưa có giá shop thu → tính 0</span>` : ""}</div></div>
