@@ -1,5 +1,6 @@
 // Mở lần lượt từng link TikTok trong 1 tab nền (Chrome thật của người dùng), đọc tồn kho, gửi kết quả về tab web.
-// Không tự chạy: chỉ kiểm tra khi bấm nút trên web. Gặp captcha thì mở tab cho người dùng tự giải, không vượt.
+// TikTok / GHN chỉ chạy khi bấm nút trên web. J&T có thêm tự tra theo lịch (bật trên web, xem cuối file).
+// Gặp captcha thì mở tab cho người dùng tự giải (tự tra theo lịch thì dừng lượt đó), không vượt.
 importScripts("extract.js");
 
 const GAP_MS = [6000, 10000];      // nghỉ giữa 2 link (mở dồn dập → TikTok hỏi captcha)
@@ -191,7 +192,8 @@ function jtEvent(msg, tabId) {
     : {ok: false, error: "Trang J&T không có hành trình (sai mã hoặc 4 số cuối SĐT?)"});
 }
 
-async function jtOne(tabId, item, webTab, send) {
+// auto = lượt tự tra theo lịch: không có tab web, J&T bắt bấm xác minh thì dừng luôn (không giật tab lên trước)
+async function jtOne(tabId, item, webTab, send, auto = false) {
   if (!/^\d{4}$/.test(item.phone4 || "")) return {ok: false, error: "Đơn chưa có SĐT (J&T cần 4 số cuối)"};
   const result = new Promise(resolve => { jtWait = {tabId, resolve, code: item.code, captcha: false, captchaSince: 0}; });
   const url = `https://jtexpress.vn/vi/tracking?type=track&billcode=${encodeURIComponent(item.code)}&cellphone=${item.phone4}`;
@@ -201,6 +203,10 @@ async function jtOne(tabId, item, webTab, send) {
   while (!out && !running.stop && Date.now() < end) {
     await sleep(500);
     const w = jtWait;
+    if (auto && w && w.captcha && Date.now() - w.captchaSince > JT_CAPTCHA_SHOW_MS) {
+      running.stop = running.reason = "captcha";
+      break;
+    }
     if (!shown && w && w.captcha && Date.now() - w.captchaSince > JT_CAPTCHA_SHOW_MS) {
       shown = true;  // J&T cần bấm ô xác minh → đưa tab J&T lên cho người dùng bấm, chờ tối đa 2 phút
       end = Date.now() + CAPTCHA_WAIT_MS;
@@ -213,7 +219,7 @@ async function jtOne(tabId, item, webTab, send) {
   if (shown) chrome.tabs.update(webTab, {active: true}).catch(() => {});
   if (out) return out;
   if (shown && !running.stop) { running.stop = running.reason = "captcha"; }
-  return {ok: false, error: shown ? "Chưa qua bước xác minh của J&T" : running.stop ? "Đã dừng" : "Trang J&T không hiện hành trình"};
+  return {ok: false, error: shown || running.reason === "captcha" ? "Chưa qua bước xác minh của J&T" : running.stop ? "Đã dừng" : "Trang J&T không hiện hành trình"};
 }
 
 async function runJt(items, webTab) {
@@ -234,5 +240,75 @@ async function runJt(items, webTab) {
     if (tab) chrome.tabs.remove(tab.id).catch(() => {});
     await send({qld: "jt-done", stopped: !!running.stop, reason: running.reason || null});
     running = null;
+  }
+}
+
+// ---------- J&T tự tra theo lịch (bật / chọn chu kỳ trên web: nút ⏰ Tự tra J&T cạnh 🧩 Tra đơn J&T qua Chrome) ----------
+// 10 phút 1 lần hỏi web /api/jt-auto/next (dùng phiên đăng nhập web trong Chrome này); tới giờ thì web trả danh sách
+// đơn → mở trang J&T trong 1 tab nền, đọc hành trình, gửi về /api/orders/<id>/jt-data. J&T bắt bấm ô xác minh thì
+// dừng lượt đó, hiện "!" trên biểu tượng tiện ích để bạn vào web bấm 🧩 Tra qua Chrome.
+const WEB = (() => {
+  try { return new URL(chrome.runtime.getManifest().content_scripts[0].matches[0].replace(/\*$/, "")).origin; }
+  catch { return ""; }
+})();
+const AUTO_ALARM = "jt-auto";
+
+function setupAlarm() { chrome.alarms.create(AUTO_ALARM, {delayInMinutes: 1, periodInMinutes: 10}); }
+chrome.runtime.onInstalled.addListener(setupAlarm);
+chrome.runtime.onStartup.addListener(setupAlarm);
+chrome.alarms.onAlarm.addListener(a => { if (a.name === AUTO_ALARM) jtAuto().catch(() => {}); });
+chrome.action.onClicked.addListener(() => { if (WEB) chrome.tabs.create({url: WEB + "/"}); });
+
+function badge(text, title) {
+  chrome.action.setBadgeText({text}).catch(() => {});
+  if (text) chrome.action.setBadgeBackgroundColor({color: "#b3261e"}).catch(() => {});
+  chrome.action.setTitle({title: title || chrome.runtime.getManifest().name}).catch(() => {});
+}
+
+async function webApi(path, body) {
+  const r = await fetch(WEB + "/api" + path, {method: "POST", credentials: "include",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  if (r.status === 401) throw Object.assign(new Error("Chưa đăng nhập web"), {login: true});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || `HTTP ${r.status}`);
+  return j;
+}
+
+async function jtAuto() {
+  if (running || !WEB) return;
+  // Chrome chạy nền không có cửa sổ nào → không mở tab, chờ lượt sau
+  if (!(await chrome.windows.getAll({windowTypes: ["normal"]})).length) return;
+  let next;
+  try { next = await webApi("/jt-auto/next"); }
+  catch (e) {
+    if (e.login) badge("!", "Tự tra J&T: Chrome này chưa đăng nhập web quản lí đơn – bấm để mở web, đăng nhập");
+    return;
+  }
+  if (!next.on) return badge("");
+  const items = (next.items || []).filter(it => it && /^[A-Z0-9]{6,20}$/i.test(it.code || "") && /^\d{4}$/.test(it.phone4 || ""));
+  if (!items.length || running) return;
+  running = {stop: false, auto: true};
+  const stat = {n: items.length, ok: 0, err: 0, reason: ""};
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({url: "about:blank", active: false});
+    for (let i = 0; i < items.length && !running.stop; i++) {
+      let r;
+      try { r = await jtOne(tab.id, items[i], null, null, true); }
+      catch (e) { r = {ok: false, error: e.message}; }
+      if (r.ok) {
+        try { await webApi(`/orders/${items[i].id}/jt-data`, {html: r.html, code: items[i].code}); stat.ok++; }
+        catch { stat.err++; }
+      } else stat.err++;
+      if (i + 1 < items.length && !running.stop) await sleep(JT_GAP_MS[0] + Math.random() * (JT_GAP_MS[1] - JT_GAP_MS[0]));
+    }
+  } finally {
+    jtWait = null;
+    if (tab) chrome.tabs.remove(tab.id).catch(() => {});
+    stat.reason = running.reason || (running.stop ? "stopped" : "");
+    running = null;
+    badge(stat.reason === "captcha" ? "!" : "", stat.reason === "captcha"
+      ? "Tự tra J&T dừng vì J&T hỏi xác minh – bấm để mở web, bấm 🧩 Tra đơn J&T qua Chrome và tự bấm ô xác minh" : "");
+    await webApi("/jt-auto/report", stat).catch(() => {});
   }
 }

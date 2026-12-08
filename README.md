@@ -49,8 +49,8 @@ Chạy trực tiếp (phát triển, cần 1 Postgres): `pipenv install && DATAB
 
 ## Kiểm tra vận chuyển và cảnh báo (`shipwatch.py`)
 
-Web tự tra hành trình các đơn **Đã đặt** có mã vận đơn tra được (SPX, J&T; GHN đang bắt captcha nên dùng hành trình
-tiện ích Chrome gửi về; BEST chỉ có link web) và **chỉ gửi tin** Telegram qua Bot API, không cần bot nào chạy
+Web tự tra hành trình các đơn **Đã đặt** có mã vận đơn tra được (SPX; GHN và J&T bắt captcha / Cloudflare nên dùng
+hành trình tiện ích Chrome gửi về – J&T tự tra theo lịch qua tiện ích nếu bật ⏰ Tự tra J&T; BEST chỉ có link web) và **chỉ gửi tin** Telegram qua Bot API, không cần bot nào chạy
 liên tục. Đơn đã rời Đã đặt không tra theo lịch này nữa.
 
 ### Ai gọi, gọi khi nào
