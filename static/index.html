@@ -1401,47 +1401,7 @@ function renderTrackAll() {
       : Object.entries(EXT_TRACK).map(([kind, k]) => {
           const c = k.targets().length;
           return c ? ` <button class="btn" onclick="extTrack('${kind}')" title="${k.name} bắt xác minh (Cloudflare): mở trang ${k.name} trong Chrome của bạn (tiện ích), bạn tự bấm xác minh khi được hỏi, hành trình tự lưu về web">🧩 Tra ${c} đơn ${k.name} qua Chrome</button>` : "";
-        }).join(""))
-    + (jtTargets().length || state.jtAuto?.on ? ` <button class="btn" onclick="jtAutoModal()" title="Tiện ích Chrome tự tra J&T theo lịch">⏰ Tự tra J&T: ${
-        !state.jtAuto ? "…" : state.jtAuto.on ? "mỗi " + jtAutoEvery(state.jtAuto.minutes) : "tắt"}${state.jtAuto?.on && state.jtAuto.last?.reason === "captcha" ? " ⚠️" : ""}</button>` : "");
-  if (!state.jtAuto && !state.jtAutoLoading) loadJtAuto();
-}
-// ---------- J&T tự tra theo lịch (tiện ích ≥ 1.4 hỏi web 10 phút 1 lần, tới giờ thì mở trang J&T trong tab nền) ----------
-const jtAutoEvery = m => m % 60 ? `${m} phút` : `${m / 60} giờ`;
-async function loadJtAuto() {
-  state.jtAutoLoading = true;
-  try { state.jtAuto = await api("/jt-auto", {quiet: true}); } catch { return; } finally { state.jtAutoLoading = false; }
-  renderTrackAll();
-  if ($("#jt-auto-box")) $("#jt-auto-box").innerHTML = jtAutoBody();
-}
-function jtAutoBody() {
-  const c = state.jtAuto;
-  if (!c) return '<div class="empty">Đang tải…</div>';
-  const l = c.last, ver = document.documentElement.dataset.qldExt;
-  const lastText = !l ? "chưa chạy lần nào"
-    : `${l.at.slice(11, 16)} ${dmy(l.at.slice(0, 10))} (máy đăng nhập <b>${esc(l.by)}</b>): tra ${l.n} đơn · ✅ ${l.ok}${l.err ? ` · ⚠️ lỗi ${l.err}` : ""}`
-      + (l.reason === "captcha" ? `<br>⚠️ Dừng vì J&T hỏi xác minh "không phải robot" – bấm 🧩 Tra đơn J&T qua Chrome, tự bấm ô xác minh 1 lần, các lượt sau thường tự qua lại.` : "");
-  return `<div class="meta" style="white-space:normal;line-height:1.6">
-      Tiện ích Chrome (bản ${EXT_VERSION}) cứ 10 phút hỏi web 1 lần; tới giờ thì mở trang J&T trong 1 tab nền, đọc hành trình,
-      lưu về web (thanh 5 bước, sắp giao, cảnh báo Telegram như trước). Đơn vừa tra trong chu kỳ này thì bỏ qua.<br>
-      ⚠️ Chỉ chạy khi Chrome đang mở trên máy có cài tiện ích và <b>đã đăng nhập web này</b> trong Chrome đó.
-      J&T bắt bấm ô xác minh thì lượt đó dừng (không tự vượt), biểu tượng tiện ích hiện dấu <b>!</b>.<br>
-      ${ver === EXT_VERSION ? "✅ Chrome này đã có tiện ích bản " + esc(ver) : `⚠️ Chrome này ${ver ? "đang có tiện ích bản " + esc(ver) + " (cũ)" : "chưa có tiện ích"} – <a href="#" onclick="event.preventDefault();extGuide(${ver ? `'${esc(ver)}'` : ""})">cài / cập nhật bản ${EXT_VERSION}</a>`}</div>
-    <div class="row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0">
-      <label class="switch"><input type="checkbox" id="jtAutoOn" ${c.on ? "checked" : ""}><span></span></label> Bật tự tra
-      <select class="input" id="jtAutoMin" style="width:auto">${c.choices.map(m => `<option value="${m}" ${m === c.minutes ? "selected" : ""}>mỗi ${jtAutoEvery(m)}</option>`).join("")}</select>
-    </div>
-    <div class="meta">Đơn J&T đang chờ tra: <b>${c.pending}</b> · Lần chạy gần nhất: ${lastText}</div>
-    <div class="foot"><button class="btn primary" onclick="saveJtAuto()">💾 Lưu</button><button class="btn" onclick="closeModal()">Đóng</button></div>`;
-}
-function jtAutoModal() {
-  openModal(`${modalHead("⏰ Tự tra J&T theo lịch")}<div id="jt-auto-box">${jtAutoBody()}</div>`);
-  loadJtAuto();
-}
-async function saveJtAuto() {
-  state.jtAuto = await api("/jt-auto", {method: "PUT", body: {on: $("#jtAutoOn").checked, minutes: +$("#jtAutoMin").value}});
-  toast(state.jtAuto.on ? `⏰ Bật tự tra J&T mỗi ${jtAutoEvery(state.jtAuto.minutes)} – lượt đầu trong khoảng 10 phút tới` : "⏰ Đã tắt tự tra J&T");
-  closeModal(); renderTrackAll();
+        }).join(""));
 }
 // GHN / J&T chặn máy chủ (Cloudflare) → tiện ích Chrome mở trang hãng, người dùng tự qua bước xác minh, hành trình
 // trang hiện ra được gửi về /api/orders/<id>/<kind>-data
@@ -2235,7 +2195,7 @@ function stockDetail(id, i) {
 const EXT_VERSION = "1.4";  // = static/extension/manifest.json, bản cũ thì nhắc cài lại
 function extGuide(old) {
   openModal(`${modalHead(old ? "📦 Cập nhật tiện ích kiểm tra còn hàng" : "📦 Cài tiện ích kiểm tra còn hàng")}
-    <div class="meta" style="display:block;line-height:1.6">${old ? `Tiện ích đang dùng bản ${esc(old)}, bản mới ${EXT_VERSION} tra được hành trình GHN và J&T (🧩) ngoài kiểm tra còn hàng TikTok, và tự tra J&T theo lịch (⏰, bật ở tab Đơn hàng).
+    <div class="meta" style="display:block;line-height:1.6">${old ? `Tiện ích đang dùng bản ${esc(old)}, bản mới ${EXT_VERSION} tra được hành trình GHN và J&T (🧩) ngoài kiểm tra còn hàng TikTok.
       Tải bản mới, giải nén đè lên thư mục cũ rồi bấm ⟳ (Tải lại) ở tiện ích trong <b>chrome://extensions</b>.<br>` : ""}TikTok, GHN và J&T chặn máy chủ (captcha), nên việc đọc tồn kho TikTok và tra hành trình GHN / J&T chạy trong Chrome trên máy tính của bạn (điện thoại không cài được tiện ích).
       <ol style="padding-left:20px;margin:8px 0">
         <li><a href="/api/tiktok-extension.zip">⬇️ Tải tiện ích</a> rồi giải nén.
@@ -2251,7 +2211,7 @@ function extGuide(old) {
       (vd localhost ↔ IP, http ↔ https) thì tải lại tiện ích từ địa chỉ đó.<br>
       ⚠️ Báo lỗi <i>“Manifest file is missing”</i> = chọn sai thư mục (thư mục chứa 1 thư mục con khác) → chọn thư mục bên trong.
       Nút bật chế độ nhà phát triển bị khóa (“do quản trị viên quản lý”) = máy công ty chặn cài tiện ích ngoài, cần nhờ IT hoặc dùng máy / Chrome cá nhân.<br>
-      Nên đăng nhập TikTok trên Chrome đó. Tiện ích chỉ chạy khi bạn bấm nút (riêng J&T tự tra theo lịch nếu bật ⏰ Tự tra J&T), gặp captcha thì báo lại để bạn tự xác minh.</div>
+      Nên đăng nhập TikTok trên Chrome đó. Tiện ích chỉ chạy khi bạn bấm nút, gặp captcha thì báo lại để bạn tự xác minh.</div>
     <div class="foot"><button class="btn" onclick="closeModal()">Đóng</button></div>`);
 }
 // link TikTok của các món đang sale; onlyBad = chỉ link lần trước báo captcha / lỗi
