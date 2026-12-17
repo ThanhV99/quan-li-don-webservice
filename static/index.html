@@ -1722,7 +1722,9 @@ function statusTimeline(o) {
     ${logs.map(g => { const r = item(g.den, g.at, ["sau " + durText(prev, g.at), [g.nguon, g.nguoi].filter(Boolean).map(esc).join(" ")].filter(Boolean).join(" · ")); prev = g.at; return r; }).join("")}
   </ul>`;
 }
-async function orderDetail(id) {
+// mở chi tiết đơn; đơn đã có hành trình lưu (vc_checked) → tự hiện hành trình đã lưu bên dưới (không gọi API hãng;
+// người dùng yêu cầu 17/12/2026). noTrack: nơi gọi tự mở hành trình (savedTrack)
+async function orderDetail(id, {noTrack = false} = {}) {
   const o = await api(`/orders/${id}`);
   state.orders = {...state.orders, [id]: o};
   const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "";
@@ -1761,6 +1763,7 @@ async function orderDetail(id) {
       </div>
       ${acts.join("")}
     </div>`);
+  if (!noTrack && o.ma_don && o.vc_checked) trackOrder(id, true);
 }
 // như nút 💳 THANH TOÁN CÔNG của bot: hiện QR người đặt + số công, quét xong bấm Đã trả công
 async function openPay(id) { await orderDetail(id); payView(id); }
@@ -1841,13 +1844,19 @@ function shipSteps(s) {
 }
 // bấm mã vận đơn → mở đơn + hành trình đã lưu trong DB (track_logs), không gọi API hãng
 async function savedTrack(id) {
-  await orderDetail(id);
+  await orderDetail(id, {noTrack: true});
   trackOrder(id, true);
 }
 async function trackOrder(id, saved = false) {
-  $("#extra").innerHTML = `<div class="empty">⏳ ${saved ? "Đang mở hành trình đã lưu…" : "Đang tra hành trình…"}</div>`;
+  const box = $("#extra");
+  if (!box) return;
+  box.innerHTML = `<div class="empty">⏳ ${saved ? "Đang mở hành trình đã lưu…" : "Đang tra hành trình…"}</div>`;
+  const wait = box.firstElementChild;
+  // trong lúc chờ đã mở khung khác (trả công / bán / QR) hoặc đơn khác → không đè lên
+  const gone = () => box !== $("#extra") || !box.contains(wait);
   let r; try { [r] = await Promise.all([api(`/orders/${id}/track${saved ? "?saved=1" : ""}`), state.warehouses ? null : loadWarehouses()]); }
-  catch { $("#extra").innerHTML = ""; return; }
+  catch { if (!gone()) box.innerHTML = ""; return; }
+  if (gone()) return;
   const again = r.cooldown && !r.ghn ? "" : r.from_db && r.api_track && (!r.final || r.recheck)
     ? ` <button class="btn sm" onclick="trackOrder(${id})">🔄 Tra lại từ hãng</button>`
     : (r.ghn || r.jt) && !r.final && state.orders?.[id] ? ` <button class="btn sm" onclick="extTrack('${r.jt ? "jt" : "ghn"}',[state.orders[${id}]])" title="${r.jt ? "J&T" : "GHN"} bắt xác minh: tra trong Chrome bằng tiện ích, hành trình tự lưu về web">🧩 Tra lại qua Chrome</button>` : "";
