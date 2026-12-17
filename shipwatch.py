@@ -185,7 +185,8 @@ def relevel_if_rules_changed(orders) -> int:
 
 async def check_order(r, stats: dict):
     """Tra 1 đơn, cập nhật cờ sắp giao + hẹn giờ tra lần tới; khớp alert_rules và có mốc mới thì gửi alert."""
-    res = await tracking.track_saved(r["ma_don"], r["don_vi_vc"], r["sdt"])
+    # chỉ đơn Đã đặt: hành trình lưu "đã hủy / hoàn" vẫn tra lại (hãng có thể giao tiếp), giao xong mới thôi
+    res = await tracking.track_saved(r["ma_don"], r["don_vi_vc"], r["sdt"], recheck_canceled=True)
     stats["checked"] += 1
     if not res.ok:
         # tra hãng lỗi (vd GHN bắt captcha) → dùng hành trình đã lưu (tiện ích Chrome / web gửi về) để vẫn tính mức

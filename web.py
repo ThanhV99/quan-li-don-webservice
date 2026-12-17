@@ -692,6 +692,8 @@ def order_out(r, times: dict | None = ...) -> dict:
     d["vc_checked"] = log["updated_at"] if log else ""  # giờ lần tra được gần nhất (tra lỗi không ghi)
     d["vc_final"] = log["milestone"] if log and log["final"] else ""
     d["vc_delivered"] = bool(d["vc_final"]) and tracking.is_delivered(tracking.TrackResult("", "", True, milestone=d["vc_final"]))
+    # Đã đặt + hành trình lưu kết thúc vì hủy / hoàn (chưa giao) → vẫn tra lại hãng được (SPX hủy rồi vẫn giao, #223)
+    d["vc_recheck"] = r["trang_thai"] == db.STATUS_ORDERED and bool(d["vc_final"]) and not d["vc_delivered"]
     if r["trang_thai"] != db.STATUS_ORDERED or d["vc_final"]:
         d["vc_near"] = 0
     # đơn sắp giao: phân biệt 🏍 đang giao (mốc mới nhất = nhân viên đã nhận đi giao, kèm tên + SĐT nếu hãng ghi – J&T)
@@ -1379,6 +1381,7 @@ async def track(rec_id: int, saved: int = 0):
     if not r or not r["ma_don"]:
         raise HTTPException(404, "Đơn chưa có mã vận đơn")
     key = tracking.log_key(r["ma_don"])
+    ordered = r["trang_thai"] == db.STATUS_ORDERED  # đơn Đã đặt: bản lưu hủy / hoàn vẫn tra lại hãng được (#223)
     cooldown = 0.0
     if not saved and key and TRACK_COOLDOWN_MINUTES > 0:
         # chống bấm liên tục: mỗi mã chỉ gọi hãng 1 lần / TRACK_COOLDOWN_MINUTES phút, trong lúc đó trả bản vừa lưu
@@ -1396,11 +1399,13 @@ async def track(rec_id: int, saved: int = 0):
         res.web_url = res.web_url or tracking.site_url(r["ma_don"], r["don_vi_vc"], r["sdt"])
         ghn = tracking.is_ghn(r["ma_don"], r["don_vi_vc"])
         jt = tracking.is_jt(r["ma_don"], r["don_vi_vc"])
-        return {**_track_out(res), "final": bool(row and row["final"]), "from_db": True, "ghn": ghn, "jt": jt,
+        final = bool(row and row["final"])
+        return {**_track_out(res), "final": final, "from_db": True, "ghn": ghn, "jt": jt,
                 "api_track": tracking.is_supported(r["ma_don"], r["don_vi_vc"]) and not ghn and not jt,
+                "recheck": final and ordered and not tracking.is_delivered(res),
                 "cooldown": round(cooldown)}
     try:
-        res = await tracking.track_saved(r["ma_don"], r["don_vi_vc"], r["sdt"])
+        res = await tracking.track_saved(r["ma_don"], r["don_vi_vc"], r["sdt"], recheck_canceled=ordered)
     except BaseException:
         if key:
             db.release_cooldown(f"trackcd:{key}")

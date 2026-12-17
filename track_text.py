@@ -71,7 +71,10 @@ def alert_match(res: "tracking.TrackResult") -> str | None:
 
 
 def cancel_match(res: "tracking.TrackResult") -> str | None:
-    """Cụm từ cho biết đơn bị hủy / hoàn về (alert_rules.CANCEL_KEYWORDS), None nếu không."""
+    """Cụm từ cho biết đơn bị hủy / hoàn về (alert_rules.CANCEL_KEYWORDS), None nếu không (kể cả khi hãng hủy rồi
+    lại đi giao: tracking.resumed_after_cancel)."""
+    if tracking.resumed_after_cancel(res):
+        return None
     return _match(res, alert_rules.cancel_keywords_for(res.carrier))
 
 

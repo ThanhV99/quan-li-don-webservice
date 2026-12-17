@@ -391,6 +391,24 @@ def is_delivered(res: TrackResult) -> bool:
     return any(fold(m) == fold(res.milestone) for m in alert_rules.DONE_MILESTONES)
 
 
+def resumed_after_cancel(res: TrackResult | None) -> bool:
+    """Hãng ghi mốc hủy / hoàn rồi lại đi giao: sau mốc hủy mới nhất có mốc đang giao (OUT_FOR_DELIVERY_KEYWORDS),
+    trạng thái hiện tại không còn là hủy → coi như chưa hủy (SPX #223 17/12/2026: 08:13 "Huỷ thành công"
+    (F585 Intercepted) rồi 09:05 "Đã sắp xếp tài xế giao hàng", "Đang giao hàng")."""
+    if not res or not res.events or is_delivered(res):
+        return False
+    stops = [fold(w) for w in alert_rules.cancel_keywords_for(res.carrier) + alert_rules.final_keywords_for(res.carrier)]
+    stops = [w for w in stops if w]
+    if any(w in fold(res.milestone) for w in stops):
+        return False
+    texts = [fold(f"{ev.location} {ev.description}") for ev in res.events]  # mới nhất trước
+    cut = next((j for j, t in enumerate(texts) if any(w in t for w in stops)), None)
+    if not cut:  # không có mốc hủy, hoặc mốc mới nhất là hủy
+        return False
+    ofd = [w for w in (fold(k) for k in alert_rules.out_for_delivery_keywords_for(res.carrier)) if w]
+    return any(any(w in t for w in ofd) for t in texts[:cut])
+
+
 def is_final(res: TrackResult) -> bool:
     """Hành trình đã kết thúc: giao xong (DONE_MILESTONES) hoặc hủy / hoàn xong (FINAL_KEYWORDS)."""
     return res.ok and bool(res.events) and (
@@ -413,7 +431,8 @@ def hub_sorted(res: TrackResult) -> bool:
 def delivery_level(res: TrackResult) -> int:
     """VC_NEAR = sắp giao: chưa giao xong và khớp ALERT/NEAR_KEYWORDS hoặc đã tới ngày dự kiến giao;
     VC_HUB = đã về kho cuối trước bưu cục giao (HUB_KEYWORDS), VC_HUB_SORTED = ở đó đã phân loại xong; còn lại VC_NORMAL."""
-    if is_delivered(res) or match_keywords(res, alert_rules.cancel_keywords_for(res.carrier)):
+    if is_delivered(res) or (match_keywords(res, alert_rules.cancel_keywords_for(res.carrier))
+                             and not resumed_after_cancel(res)):
         return VC_NORMAL
     if (alert_rules.NEAR_WHEN_ETA_DUE and res.eta
             and (res.eta.date() - datetime.now().date()).days <= alert_rules.NEAR_ETA_DAYS):
@@ -443,7 +462,7 @@ def ship_steps(res: TrackResult | None) -> dict | None:
     defs = alert_rules.ship_steps_for(res.carrier)
     texts = [fold(f"{ev.location} {ev.description}") for ev in res.events]  # mới nhất trước
     has = lambda t, words: any(fold(w) and fold(w) in t for w in words)
-    if not is_delivered(res):
+    if not is_delivered(res) and not resumed_after_cancel(res):
         # hủy / hoàn: dừng ở bước đã tới TRƯỚC mốc hủy đầu tiên (đường hàng quay về người bán không tính tiến độ)
         stops = alert_rules.cancel_keywords_for(res.carrier) + alert_rules.final_keywords_for(res.carrier)
         cut = next((j for j in range(len(texts) - 1, -1, -1) if has(texts[j], stops)), None)
@@ -543,14 +562,19 @@ def log_key(tracking_no: str) -> str:
     return "".join((tracking_no or "").split()).upper()
 
 
-async def track_saved(tracking_no: str, carrier: str | None = None, phone: str | None = None) -> TrackResult:
+async def track_saved(tracking_no: str, carrier: str | None = None, phone: str | None = None,
+                      recheck_canceled: bool = False) -> TrackResult:
     """Như track(), nhưng hành trình đã kết thúc (is_final) thì lấy từ bảng track_logs, không gọi API hãng.
-    Mỗi lần tra được thì lưu lại bản mới nhất."""
+    Mỗi lần tra được thì lưu lại bản mới nhất.
+
+    recheck_canceled = đơn còn ⏳ Đã đặt: bản lưu kết thúc vì hủy / hoàn (chưa giao) vẫn tra lại hãng – SPX có lúc
+    ghi "Huỷ thành công" (F585 Intercepted) rồi vẫn giao tiếp (#223, 17/12/2026). Chỉ giao xong mới khóa hẳn."""
     key = log_key(tracking_no)
     if key and (row := db.get_track_log(key)) and row["final"]:
         res = result_from_dict(json.loads(row["data"]))
         res.saved_at = row["updated_at"] or ""
-        return res
+        if not (recheck_canceled and not is_delivered(res)):
+            return res
     res = await track(tracking_no, carrier, phone)
     save_result(res, tracking_no)
     return res

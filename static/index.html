@@ -1370,7 +1370,7 @@ function renderByProduct(ps) {
 // 🚚 tra hành trình mọi đơn ⏳ Đã đặt đang hiện (có mã vận đơn tra được, hành trình chưa kết thúc), lần lượt từng đơn,
 // nghỉ TRACK_GAP_MS (+ ngẫu nhiên) giữa 2 lần gọi để không dồn API hãng vận chuyển (GHN hay trả 429)
 const TRACK_GAP_MS = [3000, 5000];
-const trackTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.api_track && !o.vc_final);
+const trackTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.api_track && (!o.vc_final || o.vc_recheck));
 // GHN bắt captcha nên không tra qua máy chủ được → tra trong Chrome bằng tiện ích (bạn tự giải captcha GHN)
 const ghnTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.ghn && !o.vc_final);
 const jtTargets = () => Object.values(state.orders || {}).filter(o => o.trang_thai === "Đã đặt" && o.jt && !o.vc_final);
@@ -1848,13 +1848,13 @@ async function trackOrder(id, saved = false) {
   $("#extra").innerHTML = `<div class="empty">⏳ ${saved ? "Đang mở hành trình đã lưu…" : "Đang tra hành trình…"}</div>`;
   let r; try { [r] = await Promise.all([api(`/orders/${id}/track${saved ? "?saved=1" : ""}`), state.warehouses ? null : loadWarehouses()]); }
   catch { $("#extra").innerHTML = ""; return; }
-  const again = r.cooldown && !r.ghn ? "" : r.from_db && r.api_track && !r.final
+  const again = r.cooldown && !r.ghn ? "" : r.from_db && r.api_track && (!r.final || r.recheck)
     ? ` <button class="btn sm" onclick="trackOrder(${id})">🔄 Tra lại từ hãng</button>`
     : (r.ghn || r.jt) && !r.final && state.orders?.[id] ? ` <button class="btn sm" onclick="extTrack('${r.jt ? "jt" : "ghn"}',[state.orders[${id}]])" title="${r.jt ? "J&T" : "GHN"} bắt xác minh: tra trong Chrome bằng tiện ích, hành trình tự lưu về web">🧩 Tra lại qua Chrome</button>` : "";
   const note = r.cooldown ? `⏱ Vừa tra từ hãng – đang xem bản lưu lúc ${dtFull(r.saved_at)}, tra lại được sau ${Math.ceil(r.cooldown / 60)} phút`
     : r.stale ? `⚠️ Tra lại lỗi – đang xem bản lưu lúc ${dtFull(r.saved_at)}, có thể đã cũ`
     : !r.from_db ? (r.saved_at ? `💾 Hành trình đã kết thúc · bản lưu lúc ${dtFull(r.saved_at)} (không tra lại hãng)` : "")
-    : r.saved_at ? `💾 Bản lưu lúc ${dtFull(r.saved_at)}${r.final ? " · hành trình đã kết thúc" : ""}` : "";
+    : r.saved_at ? `💾 Bản lưu lúc ${dtFull(r.saved_at)}${r.recheck ? " · hãng báo hủy / hoàn – đơn còn Đã đặt nên vẫn tra lại được" : r.final ? " · hành trình đã kết thúc" : ""}` : "";
   $("#extra").innerHTML = `<div class="card" style="margin-top:12px">
     <h3>🚚 ${esc(r.carrier)} ${esc(r.code)} ${r.milestone ? `· <span class="badge b-accent">${esc(r.milestone)}</span>` : ""}</h3>
     ${r.eta ? `<div class="meta">Dự kiến giao: ${r.eta}</div>` : ""}
