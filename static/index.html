@@ -587,7 +587,7 @@ nav a.on { background: var(--pop); color: var(--pop-ink); box-shadow: inset 0 0 
 .input, select.input, textarea.input { border-color: var(--line-strong); background: color-mix(in srgb, var(--card) 85%, var(--bg)); }
 .input:focus { border-color: var(--accent); box-shadow: 2px 2px 0 var(--accent-soft), 0 0 0 1px var(--accent); }
 .money-row { border: 1px dashed var(--line); }
-.order .money-row { border: 0; }
+.order .money-row { border: 0; grid-template-columns: repeat(3, 1fr); }  /* đặt · công · tổng chi / shop thu · lãi */
 /* lãi âm / dương trên hàng tiền: .money-row b (màu chữ thường) đè mất màu .pos/.neg */
 .money-row b.pos, .pickbar .nums b.pos { color: var(--ok); }
 .money-row b.neg, .pickbar .nums b.neg { color: var(--bad); }
@@ -1541,6 +1541,7 @@ function orderCard(o) {
     <div class="tear"></div>
     <div class="money-row">
       <div>Giá đặt<b>${short(o.gia_dat)}</b></div><div>Công<b>${short(o.cong_dat)}</b></div>
+      <div title="Tổng chi = giá đặt + công">Tổng chi<b>${short((o.gia_dat || 0) + (o.cong_dat || 0))}</b></div>
       <div>Shop thu<b>${o.gia_thu ? short(o.gia_thu) : "–"}${o.bonus_thu ? `<small class="pos" title="Bonus thu"> +${short(o.bonus_thu)}</small>` : ""}</b></div>
       <div class="lai">Lãi<b class="${o.margin == null ? "" : o.margin >= 0 ? "pos" : "neg"}">${o.margin == null ? "–" : short(o.margin)}</b></div>
     </div>
@@ -1745,7 +1746,7 @@ async function orderDetail(id, {noTrack = false} = {}) {
       ${row("Người đặt", esc(o.ten_nguoi_dat))}${row("Tên trên đơn", esc(o.ten_tren_don || ""))}${row("Chiến dịch thưởng", o.chien_dich_ten ? "🎁 " + esc(o.chien_dich_ten) + (o.cd_seq ? ` · đơn thứ ${o.cd_seq.n}` : "") + (o.cd_seq?.moc_dat ? " " + milestoneBadge(o.cd_seq) : "") : "")}
       ${row("Nguồn", [o.nguon_khach, o.nguon_don].filter(Boolean).map(esc).join(" → "))}
       ${row("Shop", o.shop ? `${esc(o.shop)} ${vatBadge(o.shop) || (shopOf(o.shop) ? "" : `<button class="btn xs" onclick="shopForm(0, ${jsq(o.shop)})">＋ Ghi VAT shop này</button>`)}` : "")}
-      ${row("Giá đặt", money(o.gia_dat))}${row("Công đặt", money(o.cong_dat))}
+      ${row("Giá đặt", money(o.gia_dat))}${row("Công đặt", money(o.cong_dat))}${row("Tổng chi", `<b>${money((o.gia_dat || 0) + (o.cong_dat || 0))}</b> <span class="meta">(giá đặt + công)</span>`)}
       ${row("Giá shop thu", o.gia_thu ? money(o.gia_thu) + (o.so_luong > 1 ? ` <span class="meta">(${short(o.gia_thu / o.so_luong)}/cái)</span>` : "") : (o.gia_goi_y ? `<span class="meta">gợi ý ${esc(o.gia_goi_y)}/cái</span>` : ""))}
       ${row("Bonus thu", o.bonus_thu ? `+${money(o.bonus_thu)}` + (o.gia_thu ? ` <span class="meta">→ tổng thu ${money(o.thu)}</span>` : "") : "")}
       ${row("Lãi", o.margin == null ? "" : `<b class="${o.margin >= 0 ? "pos" : "neg"}">${money(o.margin)}</b>`)}
