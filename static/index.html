@@ -3297,7 +3297,39 @@ async function viewUsers() {
         <td class="muted">${u.last_login ? dtFull(u.last_login) : "chưa"}</td>
         <td class="muted">${dtFull(u.created_at)}</td></tr>`).join("")}
     </table></div>
+    <div id="access" style="margin-top:14px">${skelCards()}</div>
     <button class="btn primary fab" onclick="userForm()">＋ Thêm tài khoản</button>`;
+  loadAccess();
+}
+// nhật ký truy cập (admin): IP từng tài khoản đã dùng + các lần đăng nhập đúng / sai
+const LOGIN_RESULT = {ok: ["b-done", "✅ đăng nhập"], sai: ["b-ordered", "⚠️ sai mật khẩu / tên"],
+  chan: ["b-cancel", "⛔ bị chặn (sai nhiều lần)"], khoa: ["b-cancel", "🔒 tài khoản đang khóa"]};
+function uaText(ua) {  // User-Agent → "Chrome · Windows"
+  if (!ua) return "?";
+  const pick = list => list.find(([re]) => re.test(ua))?.[1];
+  const br = pick([[/Edg/, "Edge"], [/coc_coc/i, "Cốc Cốc"], [/OPR\//, "Opera"], [/SamsungBrowser/, "Samsung"], [/Firefox|FxiOS/, "Firefox"],
+    [/Chrome|CriOS/, "Chrome"], [/Safari/, "Safari"]]);
+  const os = pick([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Mac OS/, "Mac"], [/Linux/, "Linux"]]);
+  return [br, os].filter(Boolean).join(" · ") || ua.slice(0, 40);
+}
+async function loadAccess() {
+  const a = await api("/users/access"), box = $("#access");
+  if (!box) return;  // đã sang tab khác
+  const ip = x => `<code>${esc(x.ip)}</code>${x.ip === a.ip ? ' <span class="badge b-accent">IP bạn đang dùng</span>' : ""}`;
+  const tail = x => `<td>${esc(x.noi || "–")}</td><td class="muted" title="${esc(x.ua || "")}">${esc(uaText(x.ua))}</td>`;
+  box.innerHTML = `
+    <div class="card" style="overflow-x:auto"><h3 style="margin:0 0 8px">🌐 IP từng tài khoản đã dùng</h3>
+      <table style="min-width:640px"><tr><th>Tài khoản</th><th>IP</th><th>Nơi (ước lượng)</th><th>Thiết bị</th><th>Lần đầu</th><th>Lần cuối</th></tr>
+      ${a.ips.map(x => `<tr><td><b>${esc(x.username)}</b></td><td>${ip(x)}</td>${tail(x)}
+        <td class="muted">${dtFull(x.first_at)}</td><td class="muted">${dtFull(x.last_at)}</td></tr>`).join("")
+        || '<tr><td colspan="6" class="muted">Chưa có dữ liệu</td></tr>'}</table></div>
+    <div class="card" style="overflow-x:auto;margin-top:14px"><h3 style="margin:0 0 8px">📜 Nhật ký đăng nhập</h3>
+      <table style="min-width:640px"><tr><th>Lúc</th><th>Tài khoản</th><th>Kết quả</th><th>IP</th><th>Nơi (ước lượng)</th><th>Thiết bị</th></tr>
+      ${a.logins.map(x => { const [cls, text] = LOGIN_RESULT[x.ket_qua] || ["b-muted", esc(x.ket_qua)];
+        return `<tr><td class="muted">${dtFull(x.at)}</td><td><b>${esc(x.username)}</b></td>
+        <td><span class="badge ${cls}">${text}</span></td><td>${ip(x)}</td>${tail(x)}</tr>`; }).join("")
+        || '<tr><td colspan="6" class="muted">Chưa có lần đăng nhập nào từ khi bật nhật ký</td></tr>'}</table>
+      <div class="meta" style="margin-top:8px">200 lần gần nhất · tự xóa sau ${a.days} ngày · tên không có thật được che bớt</div></div>`;
 }
 function userForm(id) {
   const u = id ? state.users[id] : null, self = id === state.me.id;

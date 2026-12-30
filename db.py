@@ -429,6 +429,28 @@ CREATE TABLE IF NOT EXISTS web_sessions (
     expires_at  TEXT NOT NULL
 );
 
+-- nhật ký đăng nhập web (tab 🔐 Tài khoản): mỗi lần đăng nhập đúng / sai / bị chặn 1 dòng, tự xóa sau ACCESS_KEEP_DAYS
+CREATE TABLE IF NOT EXISTS web_logins (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL,
+    username    TEXT NOT NULL,             -- tên không có thật thì đã che (người dùng hay gõ nhầm mật khẩu vào ô tên)
+    ket_qua     TEXT NOT NULL,             -- ok / sai / chan (sai quá nhiều lần) / khoa (tài khoản bị khóa)
+    ip          TEXT NOT NULL,
+    noi         TEXT,                      -- thành phố, nước ước lượng theo IP (Vercel gửi kèm)
+    ua          TEXT                       -- User-Agent của trình duyệt
+);
+
+-- mỗi tài khoản đã vào web từ những IP nào (kể cả phiên cũ không đăng nhập lại)
+CREATE TABLE IF NOT EXISTS web_user_ips (
+    user_id     INTEGER NOT NULL,
+    ip          TEXT NOT NULL,
+    noi         TEXT,
+    ua          TEXT,
+    first_at    TEXT NOT NULL,
+    last_at     TEXT NOT NULL,
+    PRIMARY KEY (user_id, ip)
+);
+
 CREATE TABLE IF NOT EXISTS sales (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     ten_sp      TEXT NOT NULL,
@@ -2584,6 +2606,7 @@ def delete_web_user(user_id: int):
         if u["role"] == "admin" and u["active"] and not _active_admins(conn, user_id):
             raise ValueError("Không xóa được admin cuối cùng")
         conn.execute("DELETE FROM web_sessions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM web_user_ips WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM web_users WHERE id = ?", (user_id,))
 
 
@@ -2617,6 +2640,38 @@ def session_user(token: str | None):
             """SELECT u.* FROM web_sessions s JOIN web_users u ON u.id = s.user_id
                WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1""",
             (_token_hash(token), _now())).fetchone()
+
+
+ACCESS_KEEP_DAYS = 90
+
+
+def log_login(username: str, ket_qua: str, ip: str, noi: str | None, ua: str | None):
+    """Ghi 1 lần đăng nhập web, dọn luôn các dòng quá ACCESS_KEEP_DAYS."""
+    old = (datetime.now() - timedelta(days=ACCESS_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    with connect() as conn:
+        conn.execute("DELETE FROM web_logins WHERE at < ?", (old,))
+        conn.execute("DELETE FROM web_user_ips WHERE last_at < ?", (old,))
+        conn.execute("INSERT INTO web_logins (at, username, ket_qua, ip, noi, ua) VALUES (?, ?, ?, ?, ?, ?)",
+                     (_now(), username, ket_qua, ip, noi, ua))
+
+
+def touch_user_ip(user_id: int, ip: str, noi: str | None, ua: str | None):
+    """Tài khoản vừa dùng web từ IP này: IP mới → thêm dòng, IP cũ → cập nhật lần cuối."""
+    with connect() as conn:
+        conn.execute("INSERT INTO web_user_ips (user_id, ip, noi, ua, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?) "
+                     "ON CONFLICT (user_id, ip) DO UPDATE SET last_at = excluded.last_at, noi = excluded.noi, ua = excluded.ua",
+                     (user_id, ip, noi, ua, _now(), _now()))
+
+
+def list_logins(limit: int = 200):
+    with connect() as conn:
+        return conn.execute("SELECT * FROM web_logins ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+
+def list_user_ips():
+    with connect() as conn:
+        return conn.execute("SELECT i.*, u.username FROM web_user_ips i JOIN web_users u ON u.id = i.user_id "
+                            "ORDER BY i.last_at DESC").fetchall()
 
 
 def delete_session(token: str | None):

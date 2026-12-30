@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -134,6 +134,47 @@ if not alert_rules.PLACES_CONFIGURED:
 app = FastAPI(title="Quản lí đơn", docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def client_ip(request: Request) -> str:
+    """IP người truy cập. Trên Vercel lấy từ header do Vercel tự ghi đè (người gọi không giả được); chỗ khác header
+    này giả được nên chỉ dùng IP của kết nối (uvicorn đã xử lý X-Forwarded-For theo FORWARDED_ALLOW_IPS)."""
+    if os.getenv("VERCEL"):
+        fwd = request.headers.get("x-vercel-forwarded-for") or request.headers.get("x-forwarded-for") or ""
+        if ip := fwd.split(",")[0].strip():
+            return ip[:64]
+    return request.client.host if request.client else "?"
+
+
+def client_info(request: Request) -> tuple[str, str | None, str | None]:
+    """(ip, nơi ước lượng theo IP, User-Agent) cho nhật ký truy cập."""
+    noi = None
+    if os.getenv("VERCEL"):
+        city, country = (unquote(request.headers.get(f"x-vercel-ip-{k}", "")) for k in ("city", "country"))
+        noi = ", ".join(x for x in (city, country) if x)[:100] or None
+    return client_ip(request), noi, request.headers.get("user-agent", "")[:300] or None
+
+
+IP_TOUCH_SECONDS = 600  # cùng tài khoản + IP: tối đa 1 lần ghi database mỗi 10 phút
+_ip_seen: dict[tuple[int, str], float] = {}
+
+
+def note_user_ip(user_id: int, request: Request):
+    key, now = (user_id, client_ip(request)), time.monotonic()
+    if now - _ip_seen.get(key, -IP_TOUCH_SECONDS) < IP_TOUCH_SECONDS:
+        return
+    _ip_seen[key] = now
+    try:
+        db.touch_user_ip(user_id, *client_info(request))
+    except Exception as e:  # noqa: BLE001 – nhật ký hỏng không được làm hỏng web
+        log.warning("Không ghi được IP truy cập: %s", e)
+
+
+def note_login(username: str, ket_qua: str, request: Request):
+    try:
+        db.log_login(username, ket_qua, *client_info(request))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Không ghi được nhật ký đăng nhập: %s", e)
+
+
 @app.middleware("http")
 async def auth(request: Request, call_next):
     path = request.url.path
@@ -158,6 +199,7 @@ async def auth(request: Request, call_next):
         if user["role"] != "admin" and (request.method == "DELETE" or MERGE_PATH.fullmatch(path)):
             return JSONResponse({"detail": "Chỉ admin mới được xóa / gộp"}, status_code=403)
         request.state.user = user
+        note_user_ip(user["id"], request)
         db.ACTOR.set(user["username"])  # nhật ký đổi trạng thái đơn ghi tài khoản web đã đổi
     resp = await call_next(request)
     resp.headers["X-App-Version"] = APP_VERSION
@@ -303,6 +345,12 @@ def health(bot: int = 1):
 #  - tên (rất lỏng): chặn dò 1 tài khoản từ rất nhiều IP
 LOGIN_WINDOW, LOGIN_MAX_PER_USER_IP, LOGIN_MAX_PER_IP, LOGIN_MAX_PER_USER = 15 * 60, 5, 20, 50
 _login_fails: dict[str, list[float]] = {}
+_block_logged: dict[str, float] = {}
+
+
+def shown_name(u, typed: str) -> str:
+    """Tên ghi vào nhật ký: tài khoản có thật → tên đó; không có → che bớt (hay là mật khẩu gõ nhầm ô)."""
+    return u["username"] if u else (typed.strip()[:2] + "…")
 
 
 def _recent_fails(key: str) -> list[float]:
@@ -329,10 +377,13 @@ def _login_blocked(keys: list[tuple[str, int]]) -> int:
 async def login(request: Request):
     body = await request.json()
     username = str(body.get("username", ""))
-    ip, name = (request.client.host if request.client else "?"), username.strip().lower()
+    ip, name = client_ip(request), username.strip().lower()
     keys = [(f"ui:{name}\n{ip}", LOGIN_MAX_PER_USER_IP), ("ip:" + ip, LOGIN_MAX_PER_IP), ("u:" + name, LOGIN_MAX_PER_USER)]
     if wait := _login_blocked(keys):
         log.warning("Chặn đăng nhập %r từ %s: sai quá nhiều lần", username, ip)
+        if time.monotonic() - _block_logged.get(ip, -LOGIN_WINDOW) >= LOGIN_WINDOW:  # 1 dòng / IP / 15 phút
+            _block_logged[ip] = time.monotonic()
+            note_login(shown_name(db.find_web_user(username), username), "chan", request)
         raise HTTPException(429, f"Đăng nhập sai quá nhiều lần, thử lại sau {(wait + 59) // 60} phút")
     u = db.find_web_user(username)
     # luôn băm mật khẩu kể cả khi sai tên để không đoán được tên nào tồn tại qua thời gian trả lời
@@ -340,10 +391,13 @@ async def login(request: Request):
     if not u or not ok:
         for key, _ in keys:
             _login_fails.setdefault(key, []).append(time.monotonic())
+        note_login(shown_name(u, username), "sai", request)
         raise HTTPException(401, "Sai tên đăng nhập hoặc mật khẩu")
     _login_fails.pop(keys[0][0], None)  # đúng mật khẩu → xóa đếm của tên này ở máy này
     if not u["active"]:
+        note_login(u["username"], "khoa", request)
         raise HTTPException(403, "Tài khoản đã bị khóa")
+    note_login(u["username"], "ok", request)
     resp = JSONResponse(me_out(u))
     resp.set_cookie(COOKIE, db.create_session(u["id"]), max_age=db.SESSION_DAYS * 86400,
                     httponly=True, samesite="lax", secure=request.url.scheme == "https")
@@ -381,6 +435,13 @@ async def change_my_password(request: Request):
 @app.get("/api/users")
 def users():
     return rows(db.list_web_users())
+
+
+@app.get("/api/users/access")
+def users_access(request: Request):
+    """Nhật ký truy cập (admin): các lần đăng nhập gần nhất + IP từng tài khoản đã dùng + IP của người đang xem."""
+    return {"logins": rows(db.list_logins()), "ips": rows(db.list_user_ips()), "ip": client_ip(request),
+            "days": db.ACCESS_KEEP_DAYS}
 
 
 @app.post("/api/users")
